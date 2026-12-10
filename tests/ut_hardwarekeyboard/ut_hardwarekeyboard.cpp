@@ -58,6 +58,16 @@ const char *const QwertyKeys =
 const char *const KeypadKeys =
     "B: KEY=800 0 0 0 0 0 0 0 0 8 0 0 0 1c0000 0 0 ffc";
 
+//! The Q25's keyboard, copied from one: letters and a number row.
+const char *const Q25Keys =
+    "B: KEY=200 0 0 0 0 30000 8000000000 100040000000 e96d000000000 37ffffffffffffe";
+
+//! What BlueZ gives a headset's AVRCP remote: every key of the key_map in
+//! profiles/audio/avctp.c (BlueZ 5.86), KEY_0 to KEY_9 among them and no
+//! letter.
+const char *const AvrcpKeys =
+    "B: KEY=2fc800 145200000000 0 10300 49e800000c00 e16800000000f f810000010000ffc";
+
 QSet<int> readCodes(const QJsonArray &array)
 {
     QSet<int> codes;
@@ -85,6 +95,15 @@ QByteArray deviceBlock(const QString &name, const char *events, const char *keys
     return QStringLiteral("N: Name=\"%1\"\nH: Handlers=kbd event1 \nB: EV=%2\n%3\n\n")
         .arg(name, QString::fromLatin1(events), QString::fromLatin1(keys))
         .toUtf8();
+}
+
+//! The same, on a bus: the kernel prints the I: line first, before the name.
+//! 0018 is BUS_I2C, 0019 BUS_HOST, 0005 BUS_BLUETOOTH and 0006 BUS_VIRTUAL.
+QByteArray deviceOnBus(const char *bus, const QString &name, const char *keys)
+{
+    return QStringLiteral("I: Bus=%1 Vendor=0000 Product=0000 Version=0000\n")
+        .arg(QString::fromLatin1(bus)).toUtf8()
+        + deviceBlock(name, keys);
 }
 
 } // namespace
@@ -122,6 +141,9 @@ private Q_SLOTS:
 
     void testTelephoneKeypadDetected();
     void testQwertyIsNotATelephoneKeypad();
+    void testKeypadOnHostBusDetected();
+    void testBluetoothRemoteIsNotATelephoneKeypad();
+    void testUinputDeviceIsNotATelephoneKeypad();
 
     // Whether a held key arrives repeated, or has to be repeated here.
     void testKernelRepeatsWithEvRep();
@@ -558,6 +580,37 @@ void Ut_HardwareKeyboard::testQwertyIsNotATelephoneKeypad()
     const HardwareKeyboard keyboard;
 
     QVERIFY(keyboard.isPresent());
+    QVERIFY(!keyboard.hasTelephoneKeypad());
+}
+
+void Ut_HardwareKeyboard::testKeypadOnHostBusDetected()
+{
+    // As a keypad really is listed, I: line and all: reading the bus must not
+    // lose the device it belongs to.
+    writeDevices(deviceOnBus("0019", QStringLiteral("mtk-kpd"), KeypadKeys));
+
+    const HardwareKeyboard keyboard;
+
+    QVERIFY(keyboard.hasTelephoneKeypad());
+}
+
+void Ut_HardwareKeyboard::testBluetoothRemoteIsNotATelephoneKeypad()
+{
+    // A Q25 with headphones connected, as it was when Alt+E typed an "a".
+    writeDevices(deviceOnBus("0018", QStringLiteral("Q25_keyboard"), Q25Keys)
+                 + deviceOnBus("0005", QStringLiteral("nuraphone 943 (AVRCP)"), AvrcpKeys));
+
+    const HardwareKeyboard keyboard;
+
+    QVERIFY(!keyboard.hasTelephoneKeypad());
+}
+
+void Ut_HardwareKeyboard::testUinputDeviceIsNotATelephoneKeypad()
+{
+    writeDevices(deviceOnBus("0006", QStringLiteral("remote-uinput"), KeypadKeys));
+
+    const HardwareKeyboard keyboard;
+
     QVERIFY(!keyboard.hasTelephoneKeypad());
 }
 
