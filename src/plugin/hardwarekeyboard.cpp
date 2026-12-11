@@ -30,7 +30,7 @@
 #include "hardwarekeyboard.h"
 #include "keyboardlogging.h"
 
-#include <linux/input-event-codes.h>
+#include <linux/input.h>
 
 #include <QDebug>
 #include <QDir>
@@ -246,6 +246,13 @@ bool HardwareKeyboard::InputDevice::repeats() const
     return (eventBits >> EV_REP) & 1;
 }
 
+bool HardwareKeyboard::InputDevice::builtIn() const
+{
+    // BlueZ puts every AVRCP remote on BUS_BLUETOOTH (profiles/audio/avctp.c),
+    // and a uinput device whose creator names no bus is BUS_VIRTUAL.
+    return bus != BUS_BLUETOOTH && bus != BUS_VIRTUAL;
+}
+
 //! \brief Every input device the kernel knows about, with its EV_KEY bitmask.
 //!
 //! /proc/bus/input/devices rather than the evdev nodes: it is world readable,
@@ -279,9 +286,14 @@ QList<HardwareKeyboard::InputDevice> HardwareKeyboard::readInputDevices()
     if (!proc.open(QIODevice::ReadOnly | QIODevice::Text))
         return devices;
 
+    static const QRegularExpression id_line("^I: Bus=([0-9a-fA-F]+)");
     static const QRegularExpression name_line("^N: Name=\"(.*)\"$");
     static const QRegularExpression key_line("^B: KEY=(.*)$");
     static const QRegularExpression ev_line("^B: EV=([0-9a-fA-F]+)$");
+
+    // The kernel prints a device's I: line before its N: line, and the name is
+    // what starts a new entry here, so the bus waits until then.
+    quint16 bus = 0;
 
     // Read the whole file up front rather than streaming it. procfs reports a
     // size of 0, and QFileDevice::atEnd() is size() == pos(), so it answers
@@ -293,10 +305,18 @@ QList<HardwareKeyboard::InputDevice> HardwareKeyboard::readInputDevices()
     for (const QByteArray &raw : lines) {
         const QString line(QString::fromLocal8Bit(raw).trimmed());
 
+        const QRegularExpressionMatch id(id_line.match(line));
+        if (id.hasMatch()) {
+            bus = quint16(id.captured(1).toUShort(nullptr, 16));
+            continue;
+        }
+
         const QRegularExpressionMatch name(name_line.match(line));
         if (name.hasMatch()) {
             InputDevice device;
             device.name = name.captured(1);
+            device.bus = bus;
+            bus = 0;
             devices.append(device);
             continue;
         }
@@ -414,16 +434,27 @@ void HardwareKeyboard::selectProfile()
         // keyboard reports both. Worked out here because this is where the
         // capability bitmaps are already in hand, and refreshed on every
         // rescan so a keypad that appears late is still found.
+        //
+        // Only a device that is part of the phone: a headset's AVRCP remote
+        // reports the digits and no letters too (see hasTelephoneKeypad()).
         m_telephoneKeypad = false;
         for (const InputDevice &device : present) {
             const bool digits = device.advertises(KEY_2) && device.advertises(KEY_5)
                 && device.advertises(KEY_9);
             const bool letters = device.advertises(KEY_A) || device.advertises(KEY_Q);
 
-            if (digits && !letters) {
-                m_telephoneKeypad = true;
-                qCInfo(lcHwKeyboard) << "telephone keypad:" << device.name;
+            if (!digits || letters)
+                continue;
+
+            if (!device.builtIn()) {
+                qCInfo(lcHwKeyboard) << "not a telephone keypad:" << device.name
+                                     << "is on bus" << Qt::hex << device.bus
+                                     << "- not part of the phone";
+                continue;
             }
+
+            m_telephoneKeypad = true;
+            qCInfo(lcHwKeyboard) << "telephone keypad:" << device.name;
         }
 
         for (const InputDevice &device : present) {

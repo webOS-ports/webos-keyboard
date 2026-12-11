@@ -194,15 +194,15 @@ public:
                      Qt::KeyboardModifiers modifiers,
                      QString *text);
 
-    //! \brief Whether an Alt modifier reported right now belongs to a level key.
+    //! True when some input device built into the phone looks like a telephone
+    //! keypad: it reports the digits and none of the letters. Multi-tap only
+    //! makes sense there - a keyboard with a number row wants 2 to be a 2.
     //!
-    //! The compositor sets Qt::AltModifier for the Alt and Sym keys of these
-    //! keyboards, because in a stock keymap those scancodes are Alt and AltGr.
-    //! While a profile owns them that bit says "alternate character", not
-    //! "keyboard shortcut", and the caller has to discount it.
-    //! True when some input device looks like a telephone keypad: it reports
-    //! the digits and none of the letters. Multi-tap only makes sense there -
-    //! a keyboard with a number row wants 2 to be a 2.
+    //! Built in, because a Bluetooth headset's remote reports the digits and no
+    //! letters as well: BlueZ gives every AVRCP device a uinput keyboard with
+    //! KEY_0 to KEY_9 on it. Counted as a keypad, it turned on multi-tap for
+    //! the whole phone, and a Q25's Alt+E, which its driver sends as a 2, typed
+    //! an "a" while the headphones were connected.
     bool hasTelephoneKeypad() const;
 
     //! True when an attached keyboard repeats a held key itself: it
@@ -212,6 +212,12 @@ public:
     //! driver repeats; the Titan's and Titan Pocket's aw9523 do not.
     bool kernelRepeats() const;
 
+    //! \brief Whether an Alt modifier reported right now belongs to a level key.
+    //!
+    //! The compositor sets Qt::AltModifier for the Alt and Sym keys of these
+    //! keyboards, because in a stock keymap those scancodes are Alt and AltGr.
+    //! While a profile owns them that bit says "alternate character", not
+    //! "keyboard shortcut", and the caller has to discount it.
     bool ownsAltModifier() const;
 
     //! True while a tap or double tap of a Shift key is waiting to be spent.
@@ -299,8 +305,13 @@ private:
         int wordBits = 0;
         //! The device's event types (B: EV=), one bit per EV_* type.
         quint64 eventBits = 0;
+        //! The bus it is on (I: Bus=), a BUS_* value from linux/input.h.
+        quint16 bus = 0;
 
         bool advertises(quint32 scanCode) const;
+        //! Part of the phone, rather than paired with it or made by a program:
+        //! not on Bluetooth, and not a uinput device.
+        bool builtIn() const;
         bool isKeyboard() const;
         bool repeats() const;
     };
