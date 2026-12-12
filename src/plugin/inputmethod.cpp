@@ -179,6 +179,11 @@ InputMethod::InputMethod(MAbstractInputMethodHost *host)
             this, &InputMethod::onHardwareProfileChanged);
     onHardwareProfileChanged();
 
+    // Caps Lock is shown in the status bar, which is the shell's; see
+    // onHardwareLevelChanged().
+    connect(&d->hardwareKeyboard, &HardwareKeyboard::levelChanged,
+            this, &InputMethod::onHardwareLevelChanged);
+
     // A physical keyboard's period held long enough listens, as the Pre
     // Keyboard's own does; see processKeyEvent().
     connect(&d->periodHold, &PeriodHold::held, this, [d] {
@@ -1372,6 +1377,21 @@ void InputMethod::onHardwareProfileChanged()
     // And what the key faces say, for the things that never reach a plugin: the
     // lock screen's PIN pad is the shell's own QML inside the compositor.
     inputMethodHost()->setHardwareKeyFaceDigits(d->hardwareKeyboard.keyFaceDigits());
+
+    // A lock belongs to the keyboard it was tapped on.
+    onHardwareLevelChanged();
+}
+
+//! rief Tells the framework whether the physical keyboard's Caps Lock is on.
+//!
+//! A physical keyboard has no Shift key on the screen to light up, so the
+//! shell shows the lock in its status bar. The framework passes on a change
+//! only, so being called for every level key costs nothing on the bus.
+void InputMethod::onHardwareLevelChanged()
+{
+    Q_D(InputMethod);
+
+    inputMethodHost()->setHardwareCapsLock(d->hardwareKeyboard.isShiftLocked());
 }
 
 void InputMethod::onKeyboardClosed()

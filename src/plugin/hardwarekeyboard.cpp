@@ -571,6 +571,15 @@ bool HardwareKeyboard::isSymLocked() const
     return m_sym.state == LevelState::Locked;
 }
 
+bool HardwareKeyboard::isShiftLocked() const
+{
+    // The profile is asked as well as the state: a keyboard that has gone, or
+    // one whose Shift this does not latch, has no lock to report.
+    return isPresent()
+        && !m_profiles.at(m_activeProfile).shiftKeys.isEmpty()
+        && m_shift.state == LevelState::Locked;
+}
+
 bool HardwareKeyboard::hasTelephoneKeypad() const
 {
     return m_telephoneKeypad;

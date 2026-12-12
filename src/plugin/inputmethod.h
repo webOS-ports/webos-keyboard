@@ -223,6 +223,7 @@ private:
                           const MKeyOverride::KeyOverrideAttributes changed_attributes);
     Q_SLOT void onKeyboardClosed();
     Q_SLOT void onHardwareProfileChanged();
+    Q_SLOT void onHardwareLevelChanged();
 
     Q_SLOT void onLayoutWidthChanged(int width);
     Q_SLOT void onLayoutHeightChanged(int height);

@@ -72,6 +72,7 @@ not change with whatever xkb keymap the compositor happens to have loaded.
 | `match.requireKeys` | Scancodes the device must advertise, for telling apart two keyboards that share a name. Empty matches anything |
 | `altKeys` | Scancodes that select the `alt` level |
 | `symKeys` | Scancodes that select the `sym` level |
+| `emojiKeys` | Scancodes that open the on-screen symbols and emoji, for a Sym key with no characters of its own. The key is taken whole and types nothing |
 | `shiftKeys` | Scancodes that should latch on a tap and lock on a double tap, the way `altKeys` do. Optional: leave it out and Shift behaves as it always has, applying only while held. Unlike the other two the key is still passed to the application, because holding Shift is Qt's own modifier doing the work |
 | `lockOnDoubleTap` | Whether a second tap locks the level (default `true`) |
 | `levels.base` | Text for a key whose unmodified character the keymap gets wrong |
@@ -210,5 +211,12 @@ something different, nothing automatic can separate them and the device would
 need `LUNEOS_KEYBOARD_HW_LAYOUT` set explicitly.
 
 Their Sym key (`KEY_COMPOSE`, 127) has no characters behind it in any vendor
-file, on either device -- on stock Android it opens the emoji panel. It is left
-alone here rather than swallowed, so the shell can bind it.
+file, on either device -- on stock Android it opens the emoji panel. Nothing
+else bound it, so the key did nothing; it is an `emojiKeys` entry now, which on
+a phone opens the symbols page (and the emoji from there), as the Q25's Sym
+does.
+
+Their one Shift (`KEY_LEFTSHIFT`, 42) is a `shiftKeys` entry: a tap capitalises
+the next letter, two taps are Caps Lock, a third ends it. The lock is reported
+to the framework (`setHardwareCapsLock()`), and the shell shows it in the status
+bar.

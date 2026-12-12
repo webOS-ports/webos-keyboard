@@ -134,6 +134,7 @@ class HardwareKeyboard
     Q_PROPERTY(bool altLocked READ isAltLocked NOTIFY levelChanged)
     Q_PROPERTY(bool symActive READ isSymActive NOTIFY levelChanged)
     Q_PROPERTY(bool symLocked READ isSymLocked NOTIFY levelChanged)
+    Q_PROPERTY(bool shiftLocked READ isShiftLocked NOTIFY levelChanged)
 
 public:
     //! \brief What the caller should do with a key handleKey() was given.
@@ -178,6 +179,9 @@ public:
     bool isAltLocked() const;
     bool isSymActive() const;
     bool isSymLocked() const;
+    //! Caps Lock: Shift tapped twice, on a keyboard whose profile names its
+    //! Shift keys. Every letter is a capital until Shift is tapped again.
+    bool isShiftLocked() const;
 
     //! \brief Resolves one key from the physical keyboard.
     //!
