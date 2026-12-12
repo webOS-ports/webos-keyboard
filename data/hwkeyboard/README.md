@@ -216,6 +216,12 @@ else bound it, so the key did nothing; it is an `emojiKeys` entry now, which on
 a phone opens the symbols page (and the emoji from there), as the Q25's Sym
 does.
 
+The key also has to get as far as the plugin. The compositor reads the keyboard
+through Qt's evdev plugin, which drops any keycode its keymap does not list,
+and `KEY_COMPOSE` was not in it: qt-features-webos' `generate_qmap` has the
+entry now, as `Key_Launch0`. (`Key_Multi_key`, the keycode's own name, does
+not work: Qt keeps that one for itself, to start a compose sequence.)
+
 Their one Shift (`KEY_LEFTSHIFT`, 42) is a `shiftKeys` entry: a tap capitalises
 the next letter, two taps are Caps Lock, a third ends it. The lock is reported
 to the framework (`setHardwareCapsLock()`), and the shell shows it in the status
