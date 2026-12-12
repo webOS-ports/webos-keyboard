@@ -199,6 +199,7 @@ private Q_SLOTS:
     void testShippedProfilesLoad();
     void testEmojiKeyIsTakenWholeAndInsertsNothing();
     void testTitanPocketSymAndCapsLock();
+    void testTitanCapsLock();
 
 private:
     void writeProfile(const QString &fileName, const QByteArray &contents);
@@ -1419,6 +1420,34 @@ void Ut_HardwareKeyboard::testTitanPocketSymAndCapsLock()
     keyboard.handleKey(QEvent::KeyRelease, sc(KEY_W), Qt::AltModifier, &text);
     keyboard.handleKey(QEvent::KeyRelease, sc(KEY_RIGHTALT), Qt::NoModifier, &text);
     QVERIFY(keyboard.isShiftLocked());
+}
+
+void Ut_HardwareKeyboard::testTitanCapsLock()
+{
+    // The plain Titan's profile as it ships, picked by name: its one Shift
+    // (the driver's key table has no other) locks on two taps as the Pocket's
+    // does, and a third tap ends it.
+    qputenv("LUNEOS_KEYBOARD_HW_LAYOUT_DIR",
+            QByteArray(LUNEOS_KEYBOARD_SOURCE_DATA_DIR "/hwkeyboard"));
+    qputenv("LUNEOS_KEYBOARD_HW_LAYOUT", "titan");
+
+    HardwareKeyboard keyboard;
+    QString text;
+
+    QCOMPARE(keyboard.profileName(), QStringLiteral("titan"));
+
+    for (int tap = 0; tap < 2; ++tap) {
+        QVERIFY(!keyboard.isShiftLocked());
+        QCOMPARE(keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text),
+                 HardwareKeyboard::NotHandled);
+        QCOMPARE(keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text),
+                 HardwareKeyboard::NotHandled);
+    }
+    QVERIFY(keyboard.isShiftLocked());
+
+    keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    QVERIFY(!keyboard.isShiftLocked());
 }
 
 void Ut_HardwareKeyboard::testShippedProfilesLoad()

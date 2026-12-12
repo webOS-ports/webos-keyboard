@@ -226,3 +226,8 @@ Their one Shift (`KEY_LEFTSHIFT`, 42) is a `shiftKeys` entry: a tap capitalises
 the next letter, two taps are Caps Lock, a third ends it. The lock is reported
 to the framework (`setHardwareCapsLock()`), and the shell shows it in the status
 bar.
+
+The Titan's profile has the same entry. Its driver's key table also has only
+the one Shift, on the same scancode; the `KEY_RIGHTSHIFT` the driver announces
+is not wired to any key. That one is from the source alone: no Titan was at
+hand to try it on.

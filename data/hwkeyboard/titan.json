@@ -14,6 +14,9 @@
         100
     ],
     "symKeys": [],
+    "shiftKeys": [
+        42
+    ],
     "lockOnDoubleTap": true,
     "levels": {
         "alt": {
