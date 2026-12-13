@@ -717,7 +717,12 @@ void HardwareKeyboard::handleLevelKeyRelease(LevelKeyState *level)
     if (level->state != LevelState::Held)
         return;
 
-    if (level->usedWhileHeld || level->pendingUnlock) {
+    if (level->usedWhileHeld && level->pendingUnlock) {
+        // Held down over a key while locked: that was a chord, not the tap
+        // that ends a lock. The Q25's driver does exactly this on its own, a
+        // Shift around every symbol that needs one.
+        level->state = LevelState::Locked;
+    } else if (level->usedWhileHeld || level->pendingUnlock) {
         // Held down over one or more keys, or a third tap: back to normal.
         level->state = LevelState::Off;
     } else if (level->pendingLock) {
@@ -798,6 +803,13 @@ HardwareKeyboard::Result HardwareKeyboard::handleKey(QEvent::Type type,
         Q_EMIT levelChanged();
         return NotHandled;
     }
+
+    // Any other key going down while Shift is held makes it a chord: the
+    // release that follows is not a tap, and must leave no latch (and after a
+    // second capital, no lock) behind. Nothing else tells us, because a held
+    // Shift is Qt's modifier at work and no latch of ours is spent on the way.
+    if (type == QEvent::KeyPress && m_shift.state == LevelState::Held)
+        m_shift.usedWhileHeld = true;
 
     /*
      * Not a character at any level, so it is taken here - press and release

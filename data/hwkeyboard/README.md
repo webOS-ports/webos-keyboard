@@ -118,6 +118,10 @@ The state machine is the familiar BlackBerry one, and is the same for both keys:
 * **Tap a third time** — clears a lock.
 * **Hold, and type** — those keys get the level; releasing ends it.
 
+A `shiftKeys` Shift follows the same rules, with one difference that matters:
+held over a key while locked, it leaves the lock on. Only a tap on its own ends
+Caps Lock. (The same now holds for a locked Alt or Sym.)
+
 The level is resolved on key *press* and replayed on the matching release, so a
 latch that is spent halfway through a keystroke cannot turn one key into two
 different characters.
@@ -181,7 +185,7 @@ evtest /dev/input/eventN                     # the scancode each key reports
 | Unihertz Titan | `titan` | The xkb symbols file the Ubuntu Touch `unihertz-titan` port ships (`unihertz_vndr/titan`) |
 | Unihertz Titan Pocket, Titan Slim | `titanpocket` | The xkb symbols file the Ubuntu Touch `unihertz-titanslim-pocket` port ships (`unihertz_vndr/titanpocket`) |
 | Minimal Phone MP01 | `mp01` | The stock `aw9523b-key.{kl,kcm}` out of the device's own `system.img`, diffed against the `Generic.{kl,kcm}` beside them |
-| Zinwa Q25 | `q25`, legend only | Its `bbqX0kbd` driver resolves both levels in the kernel and reports the resulting keycode, so the profile claims no level keys -- it is there for the key faces alone, which is what lets a dialer have its digits without Alt. Legends cross-checked against the driver's own `q20_alt_layer[]` and the stock ROM's `Q25_keyboard.kcm`, which agree entry for entry. Confirm with `evtest`: Alt+Q should report `KEY_3` with Shift, not `KEY_Q` |
+| Zinwa Q25 | `q25`, legend only | Its `bbqX0kbd` driver resolves both levels in the kernel and reports the resulting keycode, so the profile claims neither (only Shift, see below) -- it is there for the key faces alone, which is what lets a dialer have its digits without Alt. Legends cross-checked against the driver's own `q20_alt_layer[]` and the stock ROM's `Q25_keyboard.kcm`, which agree entry for entry. Confirm with `evtest`: Alt+Q should report `KEY_3` with Shift, not `KEY_Q` |
 
 The KEY2 driver renames its input device by keyboard variant
 (`stmpe_keypad`, `stmpe_azerty_keypad`, `stmpe_qwertz_keypad`), so the right one
@@ -231,3 +235,14 @@ The Titan's profile has the same entry. Its driver's key table also has only
 the one Shift, on the same scancode; the `KEY_RIGHTSHIFT` the driver announces
 is not wired to any key. That one is from the source alone: no Titan was at
 hand to try it on.
+
+### The Q25's Shift
+
+The Q25's two Shift keys (42 and 54) are `shiftKeys` entries as well, which
+makes Shift the one level its profile does claim. The catch is the driver: for
+every symbol that needs one it sends a `KEY_LEFTSHIFT` of its own around the
+key (Alt+Q arrives as Shift down, `KEY_3` down, `KEY_3` up, Shift up), unless
+the user is already holding a Shift. Those must not count as taps, or two
+symbols in a row would be Caps Lock. They do not: a Shift that had another key
+go down while it was held is a chord, on every keyboard, and a chord neither
+latches nor ends a lock.
