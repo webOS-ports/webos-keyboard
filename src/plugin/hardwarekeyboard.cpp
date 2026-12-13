@@ -604,8 +604,28 @@ bool HardwareKeyboard::shiftLatchActive() const
         return false;
 
     // Held is Qt's business, not ours.
-    return m_shift.state == LevelState::Latched
+    return (m_stickyShift && m_shift.state == LevelState::Latched)
         || m_shift.state == LevelState::Locked;
+}
+
+void HardwareKeyboard::setStickyShift(bool sticky)
+{
+    if (sticky == m_stickyShift)
+        return;
+
+    m_stickyShift = sticky;
+
+    // A latch already waiting was asked for under the other rule; a lock is
+    // Caps Lock either way and stays.
+    if (m_shift.state == LevelState::Latched)
+        m_shift.state = LevelState::Off;
+
+    Q_EMIT levelChanged();
+}
+
+bool HardwareKeyboard::stickyShift() const
+{
+    return m_stickyShift;
 }
 
 void HardwareKeyboard::consumeShiftLatch()
@@ -815,6 +835,14 @@ HardwareKeyboard::Result HardwareKeyboard::handleKey(QEvent::Type type,
     // Shift is Qt's modifier at work and no latch of ours is spent on the way.
     if (type == QEvent::KeyPress && m_shift.state == LevelState::Held)
         m_shift.usedWhileHeld = true;
+
+    // Without Sticky Shift a single tap is only the first half of Caps Lock,
+    // and it lapses with the next key: nobody spends it, because it capitalises
+    // nothing (see shiftLatchActive()).
+    if (type == QEvent::KeyPress && !m_stickyShift && m_shift.state == LevelState::Latched) {
+        m_shift.state = LevelState::Off;
+        Q_EMIT levelChanged();
+    }
 
     /*
      * Not a character at any level, so it is taken here - press and release

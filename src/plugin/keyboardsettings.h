@@ -53,6 +53,11 @@ public:
     bool predictiveText() const;
     bool spellchecking() const;
     bool keyPressFeedback() const;
+    //! Whether one tap of a physical keyboard's Shift capitalises the next
+    //! letter. True until the preference says false.
+    bool stickyShift() const;
+    //! The same, read out of the "keyboard" preference object [keyboardPref].
+    static bool stickyShiftFrom(const QJsonObject &keyboardPref);
     QString keyboardSize() const;
     QString keyboardLayout() const;
     //! The phone's country, lower case ("nl"): Regional Settings' region, else
@@ -86,6 +91,7 @@ Q_SIGNALS:
     void predictiveTextChanged(bool);
     void spellCheckingChanged(bool);
     void keyPressFeedbackChanged(bool);
+    void stickyShiftChanged(bool);
     void keyboardSizeChanged(QString);
     void keyboardLayoutChanged(QString);
     void preChanged(const QJsonObject &pre);
@@ -102,6 +108,7 @@ private:
     bool mPredictiveText;
     bool mSpellchecking;
     bool mKeyPressFeedback;
+    bool mStickyShift;
     QString mKeyboardSize;
     QString mKeyboardLayout;
     QString mRegionCountry;

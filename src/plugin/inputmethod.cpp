@@ -203,6 +203,7 @@ InputMethod::InputMethod(MAbstractInputMethodHost *host)
     d->registerFeedbackSetting();
     d->registerAutoCorrectSetting();
     d->registerAutoCapsSetting();
+    d->registerStickyShiftSetting();
     d->registerWordEngineSetting();
     d->registerCountry();
     d->registerActiveLanguage();

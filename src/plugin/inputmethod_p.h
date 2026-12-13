@@ -477,6 +477,13 @@ public:
         editor.setAutoCorrectEnabled(m_settings.autoCorrection());
     }
 
+    void registerStickyShiftSetting()
+    {
+        QObject::connect(&m_settings, &KeyboardSettings::stickyShiftChanged,
+                         &hardwareKeyboard, &HardwareKeyboard::setStickyShift);
+        hardwareKeyboard.setStickyShift(m_settings.stickyShift());
+    }
+
     void registerAutoCapsSetting()
     {
         QObject::connect(&m_settings, SIGNAL(autoCapitalizationChanged(bool)),

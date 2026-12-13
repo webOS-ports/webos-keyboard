@@ -122,6 +122,11 @@ A `shiftKeys` Shift follows the same rules, with one difference that matters:
 held over a key while locked, it leaves the lock on. Only a tap on its own ends
 Caps Lock. (The same now holds for a locked Alt or Sym.)
 
+The single tap of Shift is the user's to turn off: **Sticky Shift**, under
+Settings, Text Assist, Hardware Keyboard (`stickyShift` in the `keyboard`
+preference; on unless it says `false`). Off, one tap capitalises nothing and is
+forgotten with the next key, but two taps in a row are still Caps Lock.
+
 The level is resolved on key *press* and replayed on the matching release, so a
 latch that is spent halfway through a keystroke cannot turn one key into two
 different characters.

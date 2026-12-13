@@ -231,6 +231,13 @@ public:
     //! Spends a latched Shift. A lock survives it.
     void consumeShiftLatch();
 
+    //! Whether one tap of Shift capitalises the next letter (Text Assist's
+    //! Sticky Shift; on unless told otherwise). Off, a tap on its own does
+    //! nothing to the letter that follows - but a second tap straight after it
+    //! is still Caps Lock.
+    void setStickyShift(bool sticky);
+    bool stickyShift() const;
+
     //! \brief Forgets any latched level. Called when focus leaves a field.
     void reset();
 
@@ -348,6 +355,7 @@ private:
     LevelKeyState m_shift;
     bool m_telephoneKeypad = false;
     bool m_kernelRepeats = false;
+    bool m_stickyShift = true;
 
     //! What setDigitsPreferred() was last given: the characters the focused
     //! field will take off the Alt level unasked. Empty for an ordinary field.

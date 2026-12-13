@@ -202,6 +202,7 @@ private Q_SLOTS:
     void testTitanCapsLock();
     void testShiftHeldOverAKeyIsNotATap();
     void testQ25CapsLock();
+    void testStickyShiftOff();
 
 private:
     void writeProfile(const QString &fileName, const QByteArray &contents);
@@ -1547,6 +1548,67 @@ void Ut_HardwareKeyboard::testQ25CapsLock()
     keyboard.handleKey(QEvent::KeyRelease, sc(KEY_RIGHTSHIFT), Qt::NoModifier, &text);
     QVERIFY(!keyboard.isShiftLocked());
     QVERIFY(!keyboard.shiftLatchActive());
+}
+
+void Ut_HardwareKeyboard::testStickyShiftOff()
+{
+    writeProfile(QStringLiteral("titan.json"), titanProfile(true, true));
+    writeDevices(deviceBlock(QStringLiteral("aw9523-key"), QwertyKeys));
+
+    HardwareKeyboard keyboard;
+    QString text;
+
+    const auto tapShift = [&keyboard, &text] {
+        keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+        keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    };
+    const auto letter = [&keyboard, &text] {
+        keyboard.handleKey(QEvent::KeyPress, sc(KEY_Q), Qt::NoModifier, &text);
+        const QString typed(text);
+        keyboard.handleKey(QEvent::KeyRelease, sc(KEY_Q), Qt::NoModifier, &text);
+        return typed;
+    };
+
+    // On until told otherwise.
+    QVERIFY(keyboard.stickyShift());
+
+    keyboard.setStickyShift(false);
+
+    // One tap capitalises nothing...
+    tapShift();
+    QVERIFY(!keyboard.shiftLatchActive());
+    QCOMPARE(letter(), QStringLiteral("q"));
+
+    // ...and is forgotten with the letter: a tap after it is a first tap again.
+    tapShift();
+    QVERIFY(!keyboard.isShiftLocked());
+    QCOMPARE(letter(), QStringLiteral("q"));
+
+    // Two taps in a row are Caps Lock all the same, and a third ends it.
+    tapShift();
+    tapShift();
+    QVERIFY(keyboard.isShiftLocked());
+    QVERIFY(keyboard.shiftLatchActive());
+    QCOMPARE(letter(), QStringLiteral("Q"));
+    tapShift();
+    QVERIFY(!keyboard.isShiftLocked());
+
+    // Turning it off drops a latch that was waiting, and leaves a lock alone.
+    keyboard.setStickyShift(true);
+    tapShift();
+    QVERIFY(keyboard.shiftLatchActive());
+    keyboard.setStickyShift(false);
+    QVERIFY(!keyboard.shiftLatchActive());
+    tapShift();
+    QVERIFY(!keyboard.isShiftLocked());
+    letter();
+
+    keyboard.setStickyShift(true);
+    tapShift();
+    tapShift();
+    QVERIFY(keyboard.isShiftLocked());
+    keyboard.setStickyShift(false);
+    QVERIFY(keyboard.isShiftLocked());
 }
 
 void Ut_HardwareKeyboard::testShippedProfilesLoad()
