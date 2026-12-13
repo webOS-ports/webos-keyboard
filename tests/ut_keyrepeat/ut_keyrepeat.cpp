@@ -81,6 +81,7 @@ public:
     //! What each word repeat deleted before the cursor, in one edit.
     QList<int> deletes;
     int preeditsSent = 0;
+    QStringList commits;
     //! How long each word deletion keeps the editor busy, and when each came.
     int busyMs = 0;
     QElapsedTimer clock;
@@ -95,7 +96,7 @@ public:
 private:
     void sendPreeditString(const QString &, Model::Text::PreeditFace,
                            const Replacement &) override { ++preeditsSent; }
-    void sendCommitString(const QString &) override {}
+    void sendCommitString(const QString &commit) override { commits << commit; }
     void deleteBeforeCursor(int n) override
     {
         deletes << n;
@@ -155,6 +156,23 @@ private Q_SLOTS:
         editor.onKeyReleased(backspaceKey());
         QTest::qWait(quietPeriod);
         QCOMPARE(editor.backspaces, 1);
+    }
+
+    // No word engine (a number field): a key is one commit and no preedit. A
+    // preedit before the commit is a second edit to a web page, and an OTP
+    // form that moves on to the next box after the first got every digit twice.
+    void insertWithoutWordsIsOneCommit()
+    {
+        CountingEditor editor;
+        QVERIFY(!editor.isPreeditEnabled());
+        Key one;
+        one.setAction(Key::ActionInsert);
+        one.setLabel(QStringLiteral("1"));
+        editor.onKeyPressed(one);
+        editor.onKeyReleased(one);
+        QCOMPARE(editor.preeditsSent, 0);
+        QCOMPARE(editor.commits, QStringList{QStringLiteral("1")});
+        QVERIFY(editor.text()->preedit().isEmpty());
     }
 
     void holdRepeatsUntilReleased()

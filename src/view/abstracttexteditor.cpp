@@ -549,18 +549,23 @@ void AbstractTextEditor::onKeyReleased(const Key &key)
         }
         d->text->appendToPreedit(key_label);
 
+        // Without a word engine the character is committed, and only
+        // committed. Sending it as a preedit first and committing it straight
+        // after reaches a web page as two edits: a composition, then an
+        // insertText. A one-digit-per-box OTP form (pCloud's) moves focus to
+        // the next box on the first, and the commit lands there as well, so
+        // every digit came out twice.
+        if (!d->preedit_enabled) {
+            commitPreedit();
+            break;
+        }
+
         // computeCandidates can change preedit face, so needs to happen
         // before sending preedit:
-        if (d->preedit_enabled) {
-            d->word_engine->computeCandidates(d->text.data());
-        }
+        d->word_engine->computeCandidates(d->text.data());
 
         sendPreeditString(d->text->preedit(), d->text->preeditFace(),
                           Replacement(d->text->cursorPosition()));
-
-        if (!d->preedit_enabled) {
-            commitPreedit();
-        }
     } break;
 
     case Key::ActionBackspaceWord:
