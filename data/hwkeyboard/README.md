@@ -72,6 +72,7 @@ not change with whatever xkb keymap the compositor happens to have loaded.
 | `match.requireKeys` | Scancodes the device must advertise, for telling apart two keyboards that share a name. Empty matches anything |
 | `altKeys` | Scancodes that select the `alt` level |
 | `symKeys` | Scancodes that select the `sym` level |
+| `emojiKeys` | Scancodes that open the on-screen symbols and emoji, for a Sym key with no characters of its own. The key is taken whole and types nothing |
 | `shiftKeys` | Scancodes that should latch on a tap and lock on a double tap, the way `altKeys` do. Optional: leave it out and Shift behaves as it always has, applying only while held. Unlike the other two the key is still passed to the application, because holding Shift is Qt's own modifier doing the work |
 | `lockOnDoubleTap` | Whether a second tap locks the level (default `true`) |
 | `levels.base` | Text for a key whose unmodified character the keymap gets wrong |
@@ -116,6 +117,15 @@ The state machine is the familiar BlackBerry one, and is the same for both keys:
   `lockOnDoubleTap` is `false`).
 * **Tap a third time** — clears a lock.
 * **Hold, and type** — those keys get the level; releasing ends it.
+
+A `shiftKeys` Shift follows the same rules, with one difference that matters:
+held over a key while locked, it leaves the lock on. Only a tap on its own ends
+Caps Lock. (The same now holds for a locked Alt or Sym.)
+
+The single tap of Shift is the user's to turn off: **Sticky Shift**, under
+Settings, Text Assist, Hardware Keyboard (`stickyShift` in the `keyboard`
+preference; on unless it says `false`). Off, one tap capitalises nothing and is
+forgotten with the next key, but two taps in a row are still Caps Lock.
 
 The level is resolved on key *press* and replayed on the matching release, so a
 latch that is spent halfway through a keystroke cannot turn one key into two
@@ -180,7 +190,7 @@ evtest /dev/input/eventN                     # the scancode each key reports
 | Unihertz Titan | `titan` | The xkb symbols file the Ubuntu Touch `unihertz-titan` port ships (`unihertz_vndr/titan`) |
 | Unihertz Titan Pocket, Titan Slim | `titanpocket` | The xkb symbols file the Ubuntu Touch `unihertz-titanslim-pocket` port ships (`unihertz_vndr/titanpocket`) |
 | Minimal Phone MP01 | `mp01` | The stock `aw9523b-key.{kl,kcm}` out of the device's own `system.img`, diffed against the `Generic.{kl,kcm}` beside them |
-| Zinwa Q25 | `q25`, legend only | Its `bbqX0kbd` driver resolves both levels in the kernel and reports the resulting keycode, so the profile claims no level keys -- it is there for the key faces alone, which is what lets a dialer have its digits without Alt. Legends cross-checked against the driver's own `q20_alt_layer[]` and the stock ROM's `Q25_keyboard.kcm`, which agree entry for entry. Confirm with `evtest`: Alt+Q should report `KEY_3` with Shift, not `KEY_Q` |
+| Zinwa Q25 | `q25`, legend only | Its `bbqX0kbd` driver resolves both levels in the kernel and reports the resulting keycode, so the profile claims neither (only Shift, see below) -- it is there for the key faces alone, which is what lets a dialer have its digits without Alt. Legends cross-checked against the driver's own `q20_alt_layer[]` and the stock ROM's `Q25_keyboard.kcm`, which agree entry for entry. Confirm with `evtest`: Alt+Q should report `KEY_3` with Shift, not `KEY_Q` |
 
 The KEY2 driver renames its input device by keyboard variant
 (`stmpe_keypad`, `stmpe_azerty_keypad`, `stmpe_qwertz_keypad`), so the right one
@@ -210,5 +220,34 @@ something different, nothing automatic can separate them and the device would
 need `LUNEOS_KEYBOARD_HW_LAYOUT` set explicitly.
 
 Their Sym key (`KEY_COMPOSE`, 127) has no characters behind it in any vendor
-file, on either device -- on stock Android it opens the emoji panel. It is left
-alone here rather than swallowed, so the shell can bind it.
+file, on either device -- on stock Android it opens the emoji panel. Nothing
+else bound it, so the key did nothing; it is an `emojiKeys` entry now, which on
+a phone opens the symbols page (and the emoji from there), as the Q25's Sym
+does.
+
+The key also has to get as far as the plugin. The compositor reads the keyboard
+through Qt's evdev plugin, which drops any keycode its keymap does not list,
+and `KEY_COMPOSE` was not in it: qt-features-webos' `generate_qmap` has the
+entry now, as `Key_Launch0`. (`Key_Multi_key`, the keycode's own name, does
+not work: Qt keeps that one for itself, to start a compose sequence.)
+
+Their one Shift (`KEY_LEFTSHIFT`, 42) is a `shiftKeys` entry: a tap capitalises
+the next letter, two taps are Caps Lock, a third ends it. The lock is reported
+to the framework (`setHardwareCapsLock()`), and the shell shows it in the status
+bar.
+
+The Titan's profile has the same entry. Its driver's key table also has only
+the one Shift, on the same scancode; the `KEY_RIGHTSHIFT` the driver announces
+is not wired to any key. That one is from the source alone: no Titan was at
+hand to try it on.
+
+### The Q25's Shift
+
+The Q25's two Shift keys (42 and 54) are `shiftKeys` entries as well, which
+makes Shift the one level its profile does claim. The catch is the driver: for
+every symbol that needs one it sends a `KEY_LEFTSHIFT` of its own around the
+key (Alt+Q arrives as Shift down, `KEY_3` down, `KEY_3` up, Shift up), unless
+the user is already holding a Shift. Those must not count as taps, or two
+symbols in a row would be Caps Lock. They do not: a Shift that had another key
+go down while it was held is a chord, on every keyboard, and a chord neither
+latches nor ends a lock.

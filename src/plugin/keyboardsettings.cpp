@@ -46,6 +46,9 @@ const QLatin1String AUTO_CORRECTION_KEY = QLatin1String("autoCorrection");
 const QLatin1String PREDICTIVE_TEXT_KEY = QLatin1String("predictiveText");
 const QLatin1String SPELL_CHECKING_KEY = QLatin1String("spellChecking");
 const QLatin1String KEY_PRESS_FEEDBACK_KEY = QLatin1String("keyPressFeedback");
+//! A physical keyboard's Shift: one tap capitalises the next letter. On unless
+//! the preference says false, so a store that predates the key keeps it.
+const QLatin1String STICKY_SHIFT_KEY = QLatin1String("stickyShift");
 const QLatin1String KEYBOARD_SIZE_KEY = QLatin1String("keyboardSize");
 const QLatin1String KEYBOARD_LAYOUT_KEY = QLatin1String("keyboardLayout");
 //! The Pre Keyboard's own object: what Text Assist shows for it, and the owner's words.
@@ -66,6 +69,7 @@ KeyboardSettings::KeyboardSettings(QObject *parent) :
     mPredictiveText(false),
     mSpellchecking(false),
     mKeyPressFeedback(false),
+    mStickyShift(true),
     mKeyboardSize("M"),
     mKeyboardLayout("LuneOS")
 {
@@ -301,6 +305,15 @@ void KeyboardSettings::preferencesChanged(const QByteArray &data)
         }
     }
 	
+    {
+        // Absent means on: taking the key away puts the default back.
+        const bool value = stickyShiftFrom(keyboardPref);
+        if (value != mStickyShift) {
+            mStickyShift = value;
+            Q_EMIT stickyShiftChanged(mStickyShift);
+        }
+    }
+
     if (keyboardPref.contains(KEYBOARD_SIZE_KEY) && keyboardPref.value(KEYBOARD_SIZE_KEY).isString()) {
         const QString value = keyboardPref.value(KEYBOARD_SIZE_KEY).toString();
         if (value != mKeyboardSize) {
@@ -381,6 +394,19 @@ QString KeyboardSettings::activeLanguage() const
 QStringList KeyboardSettings::enabledLanguages() const
 {
   return mEnabledLanguages;
+}
+
+bool KeyboardSettings::stickyShift() const
+{
+    return mStickyShift;
+}
+
+bool KeyboardSettings::stickyShiftFrom(const QJsonObject &keyboardPref)
+{
+    // Only a false turns it off. Anything else - no key, or a value that is
+    // not a boolean - is the default.
+    const QJsonValue value(keyboardPref.value(STICKY_SHIFT_KEY));
+    return !(value.isBool() && !value.toBool());
 }
 
 /*!

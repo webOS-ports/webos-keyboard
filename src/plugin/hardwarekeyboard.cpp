@@ -571,6 +571,20 @@ bool HardwareKeyboard::isSymLocked() const
     return m_sym.state == LevelState::Locked;
 }
 
+bool HardwareKeyboard::isShiftLocked() const
+{
+    // The profile is asked as well as the state: a keyboard that has gone, or
+    // one whose Shift this does not latch, has no lock to report.
+    return isPresent()
+        && !m_profiles.at(m_activeProfile).shiftKeys.isEmpty()
+        && (m_shift.state == LevelState::Locked
+            // Still locked while Shift is down over it: whether this press ends
+            // the lock is only known at the release, and until then saying "no"
+            // made the indicator blink at every symbol the Q25's driver wraps
+            // in a Shift of its own.
+            || (m_shift.state == LevelState::Held && m_shift.pendingUnlock));
+}
+
 bool HardwareKeyboard::hasTelephoneKeypad() const
 {
     return m_telephoneKeypad;
@@ -590,8 +604,28 @@ bool HardwareKeyboard::shiftLatchActive() const
         return false;
 
     // Held is Qt's business, not ours.
-    return m_shift.state == LevelState::Latched
+    return (m_stickyShift && m_shift.state == LevelState::Latched)
         || m_shift.state == LevelState::Locked;
+}
+
+void HardwareKeyboard::setStickyShift(bool sticky)
+{
+    if (sticky == m_stickyShift)
+        return;
+
+    m_stickyShift = sticky;
+
+    // A latch already waiting was asked for under the other rule; a lock is
+    // Caps Lock either way and stays.
+    if (m_shift.state == LevelState::Latched)
+        m_shift.state = LevelState::Off;
+
+    Q_EMIT levelChanged();
+}
+
+bool HardwareKeyboard::stickyShift() const
+{
+    return m_stickyShift;
 }
 
 void HardwareKeyboard::consumeShiftLatch()
@@ -708,7 +742,12 @@ void HardwareKeyboard::handleLevelKeyRelease(LevelKeyState *level)
     if (level->state != LevelState::Held)
         return;
 
-    if (level->usedWhileHeld || level->pendingUnlock) {
+    if (level->usedWhileHeld && level->pendingUnlock) {
+        // Held down over a key while locked: that was a chord, not the tap
+        // that ends a lock. The Q25's driver does exactly this on its own, a
+        // Shift around every symbol that needs one.
+        level->state = LevelState::Locked;
+    } else if (level->usedWhileHeld || level->pendingUnlock) {
         // Held down over one or more keys, or a third tap: back to normal.
         level->state = LevelState::Off;
     } else if (level->pendingLock) {
@@ -788,6 +827,21 @@ HardwareKeyboard::Result HardwareKeyboard::handleKey(QEvent::Type type,
 
         Q_EMIT levelChanged();
         return NotHandled;
+    }
+
+    // Any other key going down while Shift is held makes it a chord: the
+    // release that follows is not a tap, and must leave no latch (and after a
+    // second capital, no lock) behind. Nothing else tells us, because a held
+    // Shift is Qt's modifier at work and no latch of ours is spent on the way.
+    if (type == QEvent::KeyPress && m_shift.state == LevelState::Held)
+        m_shift.usedWhileHeld = true;
+
+    // Without Sticky Shift a single tap is only the first half of Caps Lock,
+    // and it lapses with the next key: nobody spends it, because it capitalises
+    // nothing (see shiftLatchActive()).
+    if (type == QEvent::KeyPress && !m_stickyShift && m_shift.state == LevelState::Latched) {
+        m_shift.state = LevelState::Off;
+        Q_EMIT levelChanged();
     }
 
     /*

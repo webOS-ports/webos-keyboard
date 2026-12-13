@@ -68,6 +68,11 @@ const char *const Q25Keys =
 const char *const AvrcpKeys =
     "B: KEY=2fc800 145200000000 0 10300 49e800000c00 e16800000000f f810000010000ffc";
 
+//! The Titan Pocket's keyboard, copied from one: the letters, one Shift, Alt
+//! on KEY_RIGHTALT and Sym on KEY_COMPOSE.
+const char *const TitanPocketKeys =
+    "B: KEY=10 0 0 0 0 0 0 40000000 8000001000000000 207f47ff3ff4000";
+
 QSet<int> readCodes(const QJsonArray &array)
 {
     QSet<int> codes;
@@ -171,6 +176,8 @@ private Q_SLOTS:
     void testShiftKeyIsPassedOnButLatches();
     void testShiftLatchIsSpentWhenConsumed();
     void testShiftLatchNeedsAProfileThatAsksForIt();
+    void testShiftDoubleTapIsCapsLock();
+    void testShiftLockNeedsAProfileThatAsksForIt();
 
     void testResetClearsEveryLatch();
     void testLevelChangedIsEmitted();
@@ -191,6 +198,11 @@ private Q_SLOTS:
     void testShippedProfilesAreWellFormed();
     void testShippedProfilesLoad();
     void testEmojiKeyIsTakenWholeAndInsertsNothing();
+    void testTitanPocketSymAndCapsLock();
+    void testTitanCapsLock();
+    void testShiftHeldOverAKeyIsNotATap();
+    void testQ25CapsLock();
+    void testStickyShiftOff();
 
 private:
     void writeProfile(const QString &fileName, const QByteArray &contents);
@@ -970,6 +982,87 @@ void Ut_HardwareKeyboard::testShiftLatchNeedsAProfileThatAsksForIt()
     QVERIFY(!keyboard.shiftLatchActive());
 }
 
+void Ut_HardwareKeyboard::testShiftDoubleTapIsCapsLock()
+{
+    writeProfile(QStringLiteral("titan.json"), titanProfile(true, true));
+    writeDevices(deviceBlock(QStringLiteral("aw9523-key"), QwertyKeys));
+
+    HardwareKeyboard keyboard;
+    QString text;
+
+    const auto tapShift = [&keyboard, &text] {
+        keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+        keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    };
+
+    // One tap is a capital for the next letter, not a lock.
+    tapShift();
+    QVERIFY(keyboard.shiftLatchActive());
+    QVERIFY(!keyboard.isShiftLocked());
+
+    tapShift();
+    QVERIFY(keyboard.isShiftLocked());
+
+    // Every letter from here on, not only the next: the modifier says nothing,
+    // because the key is up.
+    for (int letter = 0; letter < 3; ++letter) {
+        QCOMPARE(keyboard.handleKey(QEvent::KeyPress, sc(KEY_Q), Qt::NoModifier, &text),
+                 HardwareKeyboard::Text);
+        QCOMPARE(text, QStringLiteral("Q"));
+        keyboard.handleKey(QEvent::KeyRelease, sc(KEY_Q), Qt::NoModifier, &text);
+        keyboard.consumeShiftLatch();
+        QVERIFY(keyboard.isShiftLocked());
+    }
+
+    // A third tap ends it, and leaves no latch behind.
+    tapShift();
+    QVERIFY(!keyboard.isShiftLocked());
+    QVERIFY(!keyboard.shiftLatchActive());
+
+    QCOMPARE(keyboard.handleKey(QEvent::KeyPress, sc(KEY_Q), Qt::NoModifier, &text),
+             HardwareKeyboard::Text);
+    QCOMPARE(text, QStringLiteral("q"));
+    keyboard.handleKey(QEvent::KeyRelease, sc(KEY_Q), Qt::NoModifier, &text);
+
+    // And it belongs to the field it was made in.
+    tapShift();
+    tapShift();
+    QVERIFY(keyboard.isShiftLocked());
+    keyboard.reset();
+    QVERIFY(!keyboard.isShiftLocked());
+}
+
+void Ut_HardwareKeyboard::testShiftLockNeedsAProfileThatAsksForIt()
+{
+    // No shiftKeys, no lock - and none with lockOnDoubleTap off either, where
+    // the second tap is a latch again.
+    writeProfile(QStringLiteral("titan.json"), titanProfile(true, false));
+    writeDevices(deviceBlock(QStringLiteral("aw9523-key"), QwertyKeys));
+
+    QString text;
+
+    {
+        HardwareKeyboard keyboard;
+
+        for (int tap = 0; tap < 2; ++tap) {
+            keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+            keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+        }
+        QVERIFY(!keyboard.isShiftLocked());
+    }
+
+    writeProfile(QStringLiteral("titan.json"), titanProfile(false, true));
+
+    HardwareKeyboard keyboard;
+
+    for (int tap = 0; tap < 2; ++tap) {
+        keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+        keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    }
+    QVERIFY(!keyboard.isShiftLocked());
+    QVERIFY(keyboard.shiftLatchActive());
+}
+
 void Ut_HardwareKeyboard::testResetClearsEveryLatch()
 {
     writeProfile(QStringLiteral("titan.json"), titanProfile(true, true));
@@ -1289,6 +1382,233 @@ void Ut_HardwareKeyboard::testEmojiKeyIsTakenWholeAndInsertsNothing()
     // A key it does not name is untouched.
     QCOMPARE(keyboard.handleKey(QEvent::KeyPress, 30 + 8, Qt::NoModifier, &text),
              HardwareKeyboard::NotHandled);
+}
+
+//! The shipped Titan Pocket profile against that phone's own keyboard: Sym
+//! opens the symbols, and Shift tapped twice is Caps Lock.
+void Ut_HardwareKeyboard::testTitanPocketSymAndCapsLock()
+{
+    qputenv("LUNEOS_KEYBOARD_HW_LAYOUT_DIR",
+            QByteArray(LUNEOS_KEYBOARD_SOURCE_DATA_DIR "/hwkeyboard"));
+    writeDevices(deviceBlock(QStringLiteral("aw9523-key"), "3", TitanPocketKeys));
+
+    HardwareKeyboard keyboard;
+    QString text;
+
+    QCOMPARE(keyboard.profileName(), QStringLiteral("titanpocket"));
+
+    // Sym: taken whole, and it types nothing.
+    QCOMPARE(keyboard.handleKey(QEvent::KeyPress, sc(KEY_COMPOSE), Qt::NoModifier, &text),
+             HardwareKeyboard::EmojiPanel);
+    QCOMPARE(keyboard.handleKey(QEvent::KeyRelease, sc(KEY_COMPOSE), Qt::NoModifier, &text),
+             HardwareKeyboard::Consumed);
+    QVERIFY(text.isEmpty());
+    QVERIFY(!keyboard.isSymActive());
+
+    // Shift is still the application's key, and two taps of it lock.
+    for (int tap = 0; tap < 2; ++tap) {
+        QVERIFY(!keyboard.isShiftLocked());
+        QCOMPARE(keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text),
+                 HardwareKeyboard::NotHandled);
+        QCOMPARE(keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text),
+                 HardwareKeyboard::NotHandled);
+    }
+    QVERIFY(keyboard.isShiftLocked());
+
+    // The lock does not reach the digits: Alt still picks the key face.
+    keyboard.handleKey(QEvent::KeyPress, sc(KEY_RIGHTALT), Qt::NoModifier, &text);
+    QCOMPARE(keyboard.handleKey(QEvent::KeyPress, sc(KEY_W), Qt::AltModifier, &text),
+             HardwareKeyboard::Text);
+    QCOMPARE(text, QStringLiteral("1"));
+    keyboard.handleKey(QEvent::KeyRelease, sc(KEY_W), Qt::AltModifier, &text);
+    keyboard.handleKey(QEvent::KeyRelease, sc(KEY_RIGHTALT), Qt::NoModifier, &text);
+    QVERIFY(keyboard.isShiftLocked());
+}
+
+void Ut_HardwareKeyboard::testTitanCapsLock()
+{
+    // The plain Titan's profile as it ships, picked by name: its one Shift
+    // (the driver's key table has no other) locks on two taps as the Pocket's
+    // does, and a third tap ends it.
+    qputenv("LUNEOS_KEYBOARD_HW_LAYOUT_DIR",
+            QByteArray(LUNEOS_KEYBOARD_SOURCE_DATA_DIR "/hwkeyboard"));
+    qputenv("LUNEOS_KEYBOARD_HW_LAYOUT", "titan");
+
+    HardwareKeyboard keyboard;
+    QString text;
+
+    QCOMPARE(keyboard.profileName(), QStringLiteral("titan"));
+
+    for (int tap = 0; tap < 2; ++tap) {
+        QVERIFY(!keyboard.isShiftLocked());
+        QCOMPARE(keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text),
+                 HardwareKeyboard::NotHandled);
+        QCOMPARE(keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text),
+                 HardwareKeyboard::NotHandled);
+    }
+    QVERIFY(keyboard.isShiftLocked());
+
+    keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    QVERIFY(!keyboard.isShiftLocked());
+}
+
+void Ut_HardwareKeyboard::testShiftHeldOverAKeyIsNotATap()
+{
+    writeProfile(QStringLiteral("titan.json"), titanProfile(true, true));
+    writeDevices(deviceBlock(QStringLiteral("aw9523-key"), QwertyKeys));
+
+    HardwareKeyboard keyboard;
+    QString text;
+
+    const auto tapShift = [&keyboard, &text] {
+        keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+        keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    };
+    const auto shiftedLetter = [&keyboard, &text] {
+        keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+        keyboard.handleKey(QEvent::KeyPress, sc(KEY_Q), Qt::ShiftModifier, &text);
+        keyboard.handleKey(QEvent::KeyRelease, sc(KEY_Q), Qt::ShiftModifier, &text);
+        keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    };
+
+    // Two capitals typed with Shift held each time: no latch after the first,
+    // and no Caps Lock after the second.
+    shiftedLetter();
+    QVERIFY(!keyboard.shiftLatchActive());
+    shiftedLetter();
+    QVERIFY(!keyboard.shiftLatchActive());
+    QVERIFY(!keyboard.isShiftLocked());
+
+    // Nor does a held Shift promote a latch to a lock.
+    tapShift();
+    QVERIFY(keyboard.shiftLatchActive());
+    shiftedLetter();
+    QVERIFY(!keyboard.shiftLatchActive());
+
+    // Locked, a chord leaves the lock alone; only a tap on its own ends it.
+    tapShift();
+    tapShift();
+    QVERIFY(keyboard.isShiftLocked());
+    shiftedLetter();
+    QVERIFY(keyboard.isShiftLocked());
+    tapShift();
+    QVERIFY(!keyboard.isShiftLocked());
+    QVERIFY(!keyboard.shiftLatchActive());
+}
+
+void Ut_HardwareKeyboard::testQ25CapsLock()
+{
+    // The Q25's profile as it ships. Its driver resolves Alt itself and puts a
+    // KEY_LEFTSHIFT of its own around every symbol that needs one (Alt+Q is
+    // Shift down, KEY_3 down, KEY_3 up, Shift up), so a Shift here has to tell
+    // the driver's from the user's taps.
+    qputenv("LUNEOS_KEYBOARD_HW_LAYOUT_DIR",
+            QByteArray(LUNEOS_KEYBOARD_SOURCE_DATA_DIR "/hwkeyboard"));
+    writeDevices(deviceOnBus("0018", QStringLiteral("Q25_keyboard"), Q25Keys));
+
+    HardwareKeyboard keyboard;
+    QString text;
+
+    QCOMPARE(keyboard.profileName(), QStringLiteral("q25"));
+
+    const auto driversHash = [&keyboard, &text] {
+        keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+        keyboard.handleKey(QEvent::KeyPress, sc(KEY_3), Qt::ShiftModifier, &text);
+        keyboard.handleKey(QEvent::KeyRelease, sc(KEY_3), Qt::ShiftModifier, &text);
+        keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    };
+
+    // A symbol leaves no latch behind, and two of them are not Caps Lock.
+    driversHash();
+    QVERIFY(!keyboard.shiftLatchActive());
+    driversHash();
+    QVERIFY(!keyboard.isShiftLocked());
+
+    // Either Shift, twice, locks.
+    for (const int shift : { KEY_LEFTSHIFT, KEY_RIGHTSHIFT }) {
+        QVERIFY(!keyboard.isShiftLocked());
+        keyboard.handleKey(QEvent::KeyPress, sc(shift), Qt::NoModifier, &text);
+        keyboard.handleKey(QEvent::KeyRelease, sc(shift), Qt::NoModifier, &text);
+    }
+    QVERIFY(keyboard.isShiftLocked());
+
+    // A symbol typed under the lock does not end it - not even for as long as
+    // the driver's Shift is down, or the indicator would blink.
+    keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    QVERIFY(keyboard.isShiftLocked());
+    keyboard.handleKey(QEvent::KeyPress, sc(KEY_3), Qt::ShiftModifier, &text);
+    QVERIFY(keyboard.isShiftLocked());
+    keyboard.handleKey(QEvent::KeyRelease, sc(KEY_3), Qt::ShiftModifier, &text);
+    keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    QVERIFY(keyboard.isShiftLocked());
+
+    // A third tap does.
+    keyboard.handleKey(QEvent::KeyPress, sc(KEY_RIGHTSHIFT), Qt::NoModifier, &text);
+    keyboard.handleKey(QEvent::KeyRelease, sc(KEY_RIGHTSHIFT), Qt::NoModifier, &text);
+    QVERIFY(!keyboard.isShiftLocked());
+    QVERIFY(!keyboard.shiftLatchActive());
+}
+
+void Ut_HardwareKeyboard::testStickyShiftOff()
+{
+    writeProfile(QStringLiteral("titan.json"), titanProfile(true, true));
+    writeDevices(deviceBlock(QStringLiteral("aw9523-key"), QwertyKeys));
+
+    HardwareKeyboard keyboard;
+    QString text;
+
+    const auto tapShift = [&keyboard, &text] {
+        keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+        keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    };
+    const auto letter = [&keyboard, &text] {
+        keyboard.handleKey(QEvent::KeyPress, sc(KEY_Q), Qt::NoModifier, &text);
+        const QString typed(text);
+        keyboard.handleKey(QEvent::KeyRelease, sc(KEY_Q), Qt::NoModifier, &text);
+        return typed;
+    };
+
+    // On until told otherwise.
+    QVERIFY(keyboard.stickyShift());
+
+    keyboard.setStickyShift(false);
+
+    // One tap capitalises nothing...
+    tapShift();
+    QVERIFY(!keyboard.shiftLatchActive());
+    QCOMPARE(letter(), QStringLiteral("q"));
+
+    // ...and is forgotten with the letter: a tap after it is a first tap again.
+    tapShift();
+    QVERIFY(!keyboard.isShiftLocked());
+    QCOMPARE(letter(), QStringLiteral("q"));
+
+    // Two taps in a row are Caps Lock all the same, and a third ends it.
+    tapShift();
+    tapShift();
+    QVERIFY(keyboard.isShiftLocked());
+    QVERIFY(keyboard.shiftLatchActive());
+    QCOMPARE(letter(), QStringLiteral("Q"));
+    tapShift();
+    QVERIFY(!keyboard.isShiftLocked());
+
+    // Turning it off drops a latch that was waiting, and leaves a lock alone.
+    keyboard.setStickyShift(true);
+    tapShift();
+    QVERIFY(keyboard.shiftLatchActive());
+    keyboard.setStickyShift(false);
+    QVERIFY(!keyboard.shiftLatchActive());
+    tapShift();
+    QVERIFY(!keyboard.isShiftLocked());
+    letter();
+
+    keyboard.setStickyShift(true);
+    tapShift();
+    tapShift();
+    QVERIFY(keyboard.isShiftLocked());
+    keyboard.setStickyShift(false);
+    QVERIFY(keyboard.isShiftLocked());
 }
 
 void Ut_HardwareKeyboard::testShippedProfilesLoad()

@@ -134,6 +134,7 @@ class HardwareKeyboard
     Q_PROPERTY(bool altLocked READ isAltLocked NOTIFY levelChanged)
     Q_PROPERTY(bool symActive READ isSymActive NOTIFY levelChanged)
     Q_PROPERTY(bool symLocked READ isSymLocked NOTIFY levelChanged)
+    Q_PROPERTY(bool shiftLocked READ isShiftLocked NOTIFY levelChanged)
 
 public:
     //! \brief What the caller should do with a key handleKey() was given.
@@ -178,6 +179,9 @@ public:
     bool isAltLocked() const;
     bool isSymActive() const;
     bool isSymLocked() const;
+    //! Caps Lock: Shift tapped twice, on a keyboard whose profile names its
+    //! Shift keys. Every letter is a capital until Shift is tapped again.
+    bool isShiftLocked() const;
 
     //! \brief Resolves one key from the physical keyboard.
     //!
@@ -226,6 +230,13 @@ public:
     bool shiftLatchActive() const;
     //! Spends a latched Shift. A lock survives it.
     void consumeShiftLatch();
+
+    //! Whether one tap of Shift capitalises the next letter (Text Assist's
+    //! Sticky Shift; on unless told otherwise). Off, a tap on its own does
+    //! nothing to the letter that follows - but a second tap straight after it
+    //! is still Caps Lock.
+    void setStickyShift(bool sticky);
+    bool stickyShift() const;
 
     //! \brief Forgets any latched level. Called when focus leaves a field.
     void reset();
@@ -344,6 +355,7 @@ private:
     LevelKeyState m_shift;
     bool m_telephoneKeypad = false;
     bool m_kernelRepeats = false;
+    bool m_stickyShift = true;
 
     //! What setDigitsPreferred() was last given: the characters the focused
     //! field will take off the Alt level unasked. Empty for an ordinary field.
