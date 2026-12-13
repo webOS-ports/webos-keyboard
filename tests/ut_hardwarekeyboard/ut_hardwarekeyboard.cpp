@@ -1532,8 +1532,14 @@ void Ut_HardwareKeyboard::testQ25CapsLock()
     }
     QVERIFY(keyboard.isShiftLocked());
 
-    // A symbol typed under the lock does not end it.
-    driversHash();
+    // A symbol typed under the lock does not end it - not even for as long as
+    // the driver's Shift is down, or the indicator would blink.
+    keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
+    QVERIFY(keyboard.isShiftLocked());
+    keyboard.handleKey(QEvent::KeyPress, sc(KEY_3), Qt::ShiftModifier, &text);
+    QVERIFY(keyboard.isShiftLocked());
+    keyboard.handleKey(QEvent::KeyRelease, sc(KEY_3), Qt::ShiftModifier, &text);
+    keyboard.handleKey(QEvent::KeyRelease, sc(KEY_LEFTSHIFT), Qt::NoModifier, &text);
     QVERIFY(keyboard.isShiftLocked());
 
     // A third tap does.

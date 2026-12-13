@@ -577,7 +577,12 @@ bool HardwareKeyboard::isShiftLocked() const
     // one whose Shift this does not latch, has no lock to report.
     return isPresent()
         && !m_profiles.at(m_activeProfile).shiftKeys.isEmpty()
-        && m_shift.state == LevelState::Locked;
+        && (m_shift.state == LevelState::Locked
+            // Still locked while Shift is down over it: whether this press ends
+            // the lock is only known at the release, and until then saying "no"
+            // made the indicator blink at every symbol the Q25's driver wraps
+            // in a Shift of its own.
+            || (m_shift.state == LevelState::Held && m_shift.pendingUnlock));
 }
 
 bool HardwareKeyboard::hasTelephoneKeypad() const
