@@ -21,6 +21,11 @@
 
 #include <QHash>
 
+#include <algorithm>
+#include <cstdlib>
+#include <limits>
+#include <vector>
+
 namespace MaliitKeyboard {
 namespace Logic {
 namespace {
@@ -48,6 +53,66 @@ const QHash<QString, QString> &contractions()
     };
     return table;
 }
+
+/*!
+ * English words hunspell lacks whose nearest neighbour is another word, so
+ * typing them was "corrected" ("usb" to "sub", "haha" to "aha"): the Android
+ * Pre Keyboard's words.txt (1.4.4), from LunaKeyboard's own list
+ * (github.com/webOSArchive/Lunacy, Apache 2.0). A word in lower case is left
+ * as typed; one with capitals gets them.
+ */
+const QHash<QString, QString> &extraWords()
+{
+    static const QHash<QString, QString> table = [] {
+        QHash<QString, QString> t;
+        for (const char *w : { "pre", "mojo", "homebrew", "HP", "USB", "URL", "URLs", "GIF", "GIFs", "DIY", "ASAP",
+                               "Gmail", "app", "max", "haha", "hahaha", "lol", "hm", "jk", "ikr", "xd", "wi" }) {
+            const QString word = QString::fromLatin1(w);
+            t.insert(word.toLower(), word);
+        }
+        return t;
+    }();
+    return table;
+}
+
+//! The Android Pre Keyboard's weights (Corrector.kt, 1.4.4), LunaKeyboard's.
+//! How many log2-frequency points one unit of slip cost is worth.
+constexpr float COST_WEIGHT = 8.f;
+constexpr float NEAR_KEY = 0.6f, SWAPPED = 0.6f, DOUBLED = 0.5f, MISSED = 0.9f;
+constexpr float EXTRA_NEAR = 0.9f, EXTRA_FAR = 1.15f, WRONG_VOWEL = 1.1f, WRONG_KEY = 1.3f;
+constexpr float FIRST_LETTER = 0.3f;
+//! Two words run together: the space missed, and more when they are not two small words ("up fate").
+constexpr float MISSED_SPACE = 0.6f, UNPAIRED = 4.f;
+//! A three-letter word known only with capitals gets them when at least this common ("Tim", not "Jan").
+constexpr int SHORT_CAPITAL_SCORE = 13;
+//! What a word the counts don't have scores: the swipe words' (Pre::SwipeWords) hunspell stem, and name.
+constexpr int UNCOUNTED = 8, UNCOUNTED_NAME = 6;
+
+const QStringList &qwerty()
+{
+    static const QStringList rows = { QStringLiteral("qwertyuiop"), QStringLiteral("asdfghjkl"),
+                                      QStringLiteral("zxcvbnm") };
+    return rows;
+}
+
+//! Where [c] is on the Pre's grid of [rows], whose rows sit in matching columns (Z under S); false if not there.
+bool keyAt(const QStringList &rows, QChar c, int &col, int &row)
+{
+    for (int r = 0; r < rows.size() && r < 3; ++r) {
+        const int i = int(rows.at(r).indexOf(c));
+        if (i >= 0) { col = i + (r == 2 ? 1 : 0); row = r; return true; }
+    }
+    return false;
+}
+
+bool nextTo(const QStringList &rows, QChar a, QChar b)
+{
+    int ac, ar, bc, br;
+    if (a == b || !keyAt(rows, a, ac, ar) || !keyAt(rows, b, bc, br)) return false;
+    return std::abs(ac - bc) <= 1 && std::abs(ar - br) <= 1;
+}
+
+bool isVowel(QChar c) { return QStringLiteral("aeiouy").contains(c); }
 
 //! Words elided before a vowel or a silent h (the Android Pre Keyboard's), longest first.
 QStringList elisions(const QString &family)
@@ -187,6 +252,59 @@ QString Correction::english(const QString &word, const QString &language)
     return QString();
 }
 
+QString Correction::extraWord(const QString &word, const QString &language)
+{
+    if (word.isEmpty() || language.left(2).toLower() != QLatin1String("en")) return QString();
+    const QString w = extraWords().value(word.toLower());
+    return w.isEmpty() ? QString() : casedLike(word, w);
+}
+
+float Correction::slipCost(const QString &typed, const QString &word, const QStringList &rows)
+{
+    const QStringList &grid = rows.isEmpty() ? qwerty() : rows;
+    const QString &t = typed, &w = word;
+    const int n = int(t.size()), m = int(w.size());
+    // An extra letter typed: cheaper doubling its neighbour, or beside its key.
+    const auto extra = [&](int i) {
+        if (i > 0 && t.at(i) == t.at(i - 1)) return DOUBLED;
+        if ((i > 0 && nextTo(grid, t.at(i), t.at(i - 1))) || (i + 1 < n && nextTo(grid, t.at(i), t.at(i + 1))))
+            return EXTRA_NEAR;
+        return EXTRA_FAR;
+    };
+    // A letter of the word not typed: cheaper when it is one of a pair.
+    const auto missed = [&](int j) {
+        return (j > 0 && w.at(j) == w.at(j - 1)) || (j + 1 < m && w.at(j) == w.at(j + 1)) ? DOUBLED : MISSED;
+    };
+    const auto wrong = [&](QChar a, QChar b) {
+        if (a == b) return 0.f;
+        if (nextTo(grid, a, b)) return NEAR_KEY;
+        if (isVowel(a) && isVowel(b)) return WRONG_VOWEL;
+        return WRONG_KEY;
+    };
+    // The cheapest way from the typed letters to the word's, swaps included.
+    std::vector<float> d(size_t((n + 1) * (m + 1)), std::numeric_limits<float>::max());
+    const auto at = [&](int i, int j) -> float & { return d[size_t(i * (m + 1) + j)]; };
+    at(0, 0) = 0;
+    for (int i = 0; i <= n; ++i) {
+        for (int j = 0; j <= m; ++j) {
+            if (i == 0 && j == 0) continue;
+            float best = std::numeric_limits<float>::max();
+            if (i > 0) best = std::min(best, at(i - 1, j) + extra(i - 1));
+            if (j > 0) best = std::min(best, at(i, j - 1) + missed(j - 1));
+            if (i > 0 && j > 0) best = std::min(best, at(i - 1, j - 1) + wrong(t.at(i - 1), w.at(j - 1)));
+            if (i > 1 && j > 1 && t.at(i - 1) == w.at(j - 2) && t.at(i - 2) == w.at(j - 1) && t.at(i - 1) != t.at(i - 2))
+                best = std::min(best, at(i - 2, j - 2) + SWAPPED);
+            at(i, j) = best;
+        }
+    }
+    float cost = at(n, m);
+    // The first letter is the one people get right; two swapped ("hte") are a swap.
+    if (n > 0 && m > 0 && t.at(0) != w.at(0)
+        && !(n > 1 && m > 1 && w.at(0) == t.at(1) && w.at(1) == t.at(0)))
+        cost += FIRST_LETTER;
+    return cost;
+}
+
 QString Correction::choose(const QString &typed, const QString &language, const Dictionary &dictionary,
                            const QStringList &predictions)
 {
@@ -197,10 +315,25 @@ QString Correction::choose(const QString &typed, const QString &language, const 
 
     const QString spelledOut = english(typed, language);
     if (!spelledOut.isEmpty()) return spelledOut;
+    const QString extra = extraWord(typed, language);
+    if (!extra.isEmpty()) return extra;
     if (d.spell(typed)) return typed;
 
     const QStringList suggested = d.suggest(typed);
     const QString folded = fold(typed);
+    // A short word the dictionary knows only in other capitals: as typed ("os"
+    // is not "Os", "Ok" not "O"), or with an accent it lacks ("ca" -> "ça");
+    // but "ok" is "OK", and a common three-letter name gets its capital ("tim"
+    // -> "Tim").
+    if (lower.size() <= 3) {
+        for (const QString &s : suggested) {
+            if (s == typed || s.toLower() != lower) continue;
+            if (lower == QLatin1String("ok") && typed == lower) return s;
+            if (typed == lower && lower.size() == 3 && (!d.score || d.score(lower) >= SHORT_CAPITAL_SCORE)) break;
+            const QString a = accented(typed, accents(family), d);
+            return a.isEmpty() ? typed : casedLike(typed, a);
+        }
+    }
     // Capitals ("Haus"), accents, apostrophes, a hyphen.
     for (const QString &s : suggested)
         if (fit(typed, s) && !s.contains(QLatin1Char(' ')) && fold(s) == folded) return casedLike(typed, s);
@@ -211,27 +344,6 @@ QString Correction::choose(const QString &typed, const QString &language, const 
     for (const QString &p : predictions)
         for (const QString &s : suggested)
             if (fit(typed, s) && s.compare(p, Qt::CaseInsensitive) == 0) return casedLike(typed, s);
-    // Two letters the wrong way round ("taht" -> "that"), or two words run together ("alot" ->
-    // "a lot"): whichever the checker puts first.
-    const auto swapped = [&](const QString &s) {
-        if (s.size() != typed.size()) return false;
-        const QString t = s.toLower();
-        qsizetype i = 0;
-        while (i < t.size() && t.at(i) == lower.at(i)) ++i;
-        return i + 1 < t.size() && t.at(i) == lower.at(i + 1) && t.at(i + 1) == lower.at(i)
-               && t.mid(i + 2) == lower.mid(i + 2);
-    };
-    const auto runTogether = [&](const QString &s) {
-        if (s.count(QLatin1Char(' ')) != 1 || fold(s) != folded) return false;
-        // A word typed onto a small one: "of the", "a lot"; not "diff rent" for "diffrent".
-        const QStringList parts = s.toLower().split(QLatin1Char(' '));
-        const QStringList smallWords = small(family);
-        const bool first = smallWords.contains(parts.at(0)), second = smallWords.contains(parts.at(1));
-        // The other a word of its own, not a scrap: "he lo" is no "hello".
-        return (first && second) || (first && parts.at(1).size() >= 3) || (second && parts.at(0).size() >= 3);
-    };
-    for (const QString &s : suggested)
-        if (fit(typed, s) && (swapped(s) || runTogether(s))) return casedLike(typed, s);
     // An elision ("lecole" -> "l'école"), before a vowel or a silent h.
     if (!typed.contains(QLatin1Char('\'')) && !typed.contains(QChar(0x2019))) {
         for (const QString &e : elisions(family)) {
@@ -244,6 +356,53 @@ QString Correction::choose(const QString &typed, const QString &language, const 
             }
         }
     }
+    const QStringList smallWords = small(family);
+    const auto runTogether = [&](const QString &s) {
+        if (s.count(QLatin1Char(' ')) != 1 || fold(s) != folded) return false;
+        // A word typed onto a small one: "of the", "a lot"; not "diff rent" for "diffrent".
+        const QStringList parts = s.toLower().split(QLatin1Char(' '));
+        const bool first = smallWords.contains(parts.at(0)), second = smallWords.contains(parts.at(1));
+        // The other a word of its own, not a scrap: "he lo" is no "hello".
+        return (first && second) || (first && parts.at(1).size() >= 3) || (second && parts.at(0).size() >= 3);
+    };
+    // The likeliest, by how common each is and what slip made the typed word of it.
+    if (d.score) {
+        const auto common = [&](const QString &w) {
+            const int s = d.score(w.toLower());
+            return s > 0 ? s : w.at(0).isUpper() ? UNCOUNTED_NAME : UNCOUNTED;
+        };
+        QString best;
+        float bestValue = -std::numeric_limits<float>::max();
+        for (const QString &s : suggested) {
+            if (!fit(typed, s)) continue;
+            float value;
+            if (s.contains(QLatin1Char(' '))) {
+                if (!runTogether(s)) continue;
+                const QStringList parts = s.split(QLatin1Char(' '));
+                const bool pair = smallWords.contains(parts.at(0).toLower()) && smallWords.contains(parts.at(1).toLower());
+                value = std::min(common(parts.at(0)), common(parts.at(1)))
+                        - COST_WEIGHT * (MISSED_SPACE + (pair ? 0.f : UNPAIRED));
+            } else {
+                value = common(s) - COST_WEIGHT * slipCost(lower, s.toLower(), d.rows);
+            }
+            // Level, the checker's order.
+            if (value > bestValue) { bestValue = value; best = s; }
+        }
+        if (!best.isEmpty()) return casedLike(typed, best);
+        return predictions.isEmpty() ? typed : casedLike(typed, predictions.first());
+    }
+    // Two letters the wrong way round ("taht" -> "that"), or two words run together ("alot" ->
+    // "a lot"): whichever the checker puts first.
+    const auto swapped = [&](const QString &s) {
+        if (s.size() != typed.size()) return false;
+        const QString t = s.toLower();
+        qsizetype i = 0;
+        while (i < t.size() && t.at(i) == lower.at(i)) ++i;
+        return i + 1 < t.size() && t.at(i) == lower.at(i + 1) && t.at(i + 1) == lower.at(i)
+               && t.mid(i + 2) == lower.mid(i + 2);
+    };
+    for (const QString &s : suggested)
+        if (fit(typed, s) && (swapped(s) || runTogether(s))) return casedLike(typed, s);
     // Two words only as above: "diff rent" is no "diffrent".
     for (const QString &s : suggested)
         if (fit(typed, s) && (!s.contains(QLatin1Char(' ')) || runTogether(s))) return casedLike(typed, s);

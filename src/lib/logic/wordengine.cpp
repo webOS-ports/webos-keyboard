@@ -31,6 +31,7 @@
 
 #include "wordengine.h"
 #include "correction.h"
+#include "wordcounts.h"
 
 #include <utility>
 #include "logic/abstractlanguagefeatures.h"
@@ -115,6 +116,19 @@ public:
     explicit WordEnginePrivate();
 
     QString currentPlugin;
+    //! The plugin's folder ("en"), whose presage database has its word counts.
+    QString currentFolder;
+    //! How common the plugin's words are (WordCounts), for autocorrect: read
+    //! once a language's plugin is loaded, empty without its database.
+    QHash<QString, int> counts;
+    QString countsFolder;
+    void loadCounts()
+    {
+        if (countsFolder == currentFolder) return;
+        countsFolder = currentFolder;
+        counts = currentFolder.isEmpty() ? QHash<QString, int>()
+                                         : WordCounts::fromPresage(WordCounts::presageFile(currentFolder));
+    }
     //! The language typed in ("en"), for what space corrects a word to (Correction).
     QString language;
     //! The phone's country ("nl"), for which of a language's dictionaries spells it.
@@ -139,6 +153,7 @@ public:
         pluginLoader.unload();
         languagePlugin = nullptr;
         currentPlugin.clear();
+        currentFolder.clear();
 
         // to avoid hickups in libpresage, libpinyin
         QLocale::setDefault(QLocale::c());
@@ -160,6 +175,7 @@ public:
             } else {
                 qDebug() << "wordengine.cpp plugin" << pluginName << "loaded";
                 currentPlugin = pluginName;
+                currentFolder = subfolder;
             }
         } else {
             // Same fallback as the failed-cast case above: without it, a
@@ -357,6 +373,15 @@ WordCandidateList WordEngine::fetchCandidates(Model::Text *text)
             asked.insert(w, out);
             return out;
         };
+        // Ranked by how common, the Android Pre Keyboard's way, when the language has counts.
+        if (!d->counts.isEmpty()) {
+            dictionary.score = [d](const QString &w) { return d->counts.value(w); };
+            const QString family = d->language.left(2).toLower();
+            if (family == QLatin1String("de"))
+                dictionary.rows = { QStringLiteral("qwertzuiop"), QStringLiteral("asdfghjkl"), QStringLiteral("yxcvbnm") };
+            else if (family == QLatin1String("fr"))
+                dictionary.rows = { QStringLiteral("azertyuiop"), QStringLiteral("qsdfghjkl"), QStringLiteral("wxcvbnm") };
+        }
         const QString chosen = Correction::choose(preedit, d->language, dictionary, predictions);
         // A word the dictionary knows, that presage has nothing for and the
         // language nothing to change in, is left without a candidate, as before.
@@ -461,6 +486,7 @@ void WordEngine::onLanguageChanged(const QString &languageId)
         d->loadPlugin(DEFAULT_PLUGIN);
 
     d->setSpellCheckerLanguage();
+    d->loadCounts();
 }
 
 //! \brief The phone's country (an ISO 3166 code, "nl"): English is spelled the

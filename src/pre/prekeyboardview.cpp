@@ -157,7 +157,7 @@ KeyboardView::KeyboardView(QQuickItem *parent)
               m_emoji.say(kind, QStringLiteral("Sent as a link"), 1500);
           } }),
       m_bold(QStringLiteral("Prelude")),
-      m_lastShiftTap(NEVER), m_lastAltTap(NEVER), m_flashAt(NEVER)
+      m_lastAltTap(NEVER), m_flashAt(NEVER)
 {
     m_bold.setBold(true);
     m_bold.setStyleStrategy(QFont::PreferAntialias);
@@ -1804,7 +1804,7 @@ void KeyboardView::lift(bool up)
     if (m_swiping) {
         if (up && m_controller) {
             m_controller->onSwipe(m_swipeX, m_swipeY, capsNow());
-            if (m_shift == Shift::Once) { m_shift = Shift::Off; m_autoShift = false; m_lastShiftTap = NEVER; }
+            if (m_shift == Shift::Once) { m_shift = Shift::Off; m_autoShift = false; }
         }
         m_pressed = -1;
     } else if (up && !m_spent) {
@@ -1837,16 +1837,14 @@ void KeyboardView::commit()
     if (m_held || m_pressed < 0) return;
     const Key &key = *m_zones[m_pressed].slot.key;
     switch (key.kind) {
-    case Kind::Shift: {
-        const qint64 t = now();
-        if (m_shift == Shift::Lock) m_shift = Shift::Off;
-        else if (t - m_lastShiftTap < DOUBLE_TAP) m_shift = Shift::Lock;
-        else if (m_shift == Shift::Once) m_shift = Shift::Off;
-        else m_shift = Shift::Once;
+    // Off, then once, then locked, then off: a tap while shift is on (tapped, or
+    // put on at a sentence's start) locks it. Tapping it off took three taps to
+    // get to locked after a sentence's start, and a pause between two taps did
+    // the same.
+    case Kind::Shift:
+        m_shift = m_shift == Shift::Off ? Shift::Once : m_shift == Shift::Once ? Shift::Lock : Shift::Off;
         m_autoShift = false;
-        m_lastShiftTap = m_shift == Shift::Off ? NEVER : t;
         break;
-    }
     // Tap: the next key types its printed alternate. Double tap: locked on. Tap
     // while on: off again. The same rhythm as shift, as on the Pre.
     case Kind::Orange: {
@@ -1879,8 +1877,8 @@ void KeyboardView::commit()
 void KeyboardView::type(const QString &s, bool usedAlt)
 {
     send(s);
-    // A one-shot spent is not half of a double tap.
-    if (m_shift == Shift::Once) { m_shift = Shift::Off; m_autoShift = false; m_lastShiftTap = NEVER; }
+    // A one-shot is spent.
+    if (m_shift == Shift::Once) { m_shift = Shift::Off; m_autoShift = false; }
     if (usedAlt && m_alt == Alt::Once) { m_alt = Alt::Off; m_lastAltTap = NEVER; }
 }
 
@@ -1898,7 +1896,6 @@ void KeyboardView::reset()
     m_shift = Shift::Off;
     m_autoShift = false;
     m_alt = Alt::Off;
-    m_lastShiftTap = NEVER;
     m_lastAltTap = NEVER;
     if (m_searching) barChange([this] { m_searching = false; m_searchText.clear(); });
     // A number field starts on the number pad.
@@ -2028,7 +2025,7 @@ void KeyboardView::pointerUp(int id, qreal x, qreal y)
             else if (!m_words[i].isEmpty()) {
                 m_controller->onPick(i, capsNow());
                 // Shift for one letter is spent on the word, as a letter would spend it.
-                if (m_shift == Shift::Once) { m_shift = Shift::Off; m_autoShift = false; m_lastShiftTap = NEVER; }
+                if (m_shift == Shift::Once) { m_shift = Shift::Off; m_autoShift = false; }
             }
         }
         update();

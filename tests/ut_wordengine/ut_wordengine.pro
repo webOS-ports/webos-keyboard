@@ -2,6 +2,7 @@ TARGET = ut_wordengine
 include(../tests.pri)
 
 QT += gui
+LIBS += -lsqlite3
 
 # languageplugininterface.h includes <presage.h>, which the suite does not have.
 INCLUDEPATH += $$PWD/stubs $$PWD/../../src/view $$PWD/../../src/lib/logic
@@ -11,6 +12,7 @@ SOURCES += \
     $$PWD/../../src/view/abstracttexteditor.cpp \
     $$PWD/../../src/lib/logic/abstractwordengine.cpp \
     $$PWD/../../src/lib/logic/correction.cpp \
+    $$PWD/../../src/lib/logic/wordcounts.cpp \
     $$PWD/../../src/lib/logic/wordengine.cpp \
     $$PWD/../../src/lib/models/area.cpp \
     $$PWD/../../src/lib/models/key.cpp \

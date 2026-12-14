@@ -789,6 +789,45 @@ private Q_SLOTS:
     }
 
     /*
+     * Shift goes off, once, locked, off (Android 1.4.4): a tap while it is on
+     * locks it, however long after the first, and so does a tap while it came
+     * on by itself at a sentence's start.
+     */
+    void shiftTapsGoOnceThenLocked()
+    {
+        using S = Pre::KeyboardView::Shift;
+        Recorder rec;
+        Pre::Controller c;
+        c.setBridge(rec.bridge());
+        c.setKeyboardState(true, false, { QStringLiteral("en") }, QStringLiteral("en"));
+        Pre::KeyboardView view;
+        showKeys(view, Pre::Language::byId(QStringLiteral("en")), 1080, 1080, false, Pre::Settings::Height::Medium);
+        view.setControllerObject(&c);
+        QPointF at;
+        for (const auto &z : view.m_zones)
+            if (z.slot.drawn && z.slot.key->kind == Pre::Kind::Shift) at = z.rect.center();
+        QVERIFY(!at.isNull());
+        auto tap = [&] { view.pointerDown(1, at.x(), at.y()); view.pointerUp(1, at.x(), at.y()); };
+
+        QCOMPARE(view.m_shift, S::Off);
+        tap(); QCOMPARE(view.m_shift, S::Once);
+        QTest::qWait(600);
+        tap(); QCOMPARE(view.m_shift, S::Lock);
+        tap(); QCOMPARE(view.m_shift, S::Off);
+
+        // At a sentence's start: on by itself, and one tap locks it.
+        rec.autoCaps = true;
+        view.updateCaps();
+        QCOMPARE(view.m_shift, S::Once);
+        QVERIFY(view.m_autoShift);
+        tap(); QCOMPARE(view.m_shift, S::Lock);
+        QVERIFY(!view.m_autoShift);
+        view.updateCaps();
+        QCOMPARE(view.m_shift, S::Lock);
+        tap(); QCOMPARE(view.m_shift, S::Off);
+    }
+
+    /*
      * Light, Firmer and Strong: each a longer buzz than the one before (the
      * vibrator takes no strength), far enough apart to be felt on an on/off
      * motor that hardly spins up in 30 ms, and a long press 25 ms more than a
