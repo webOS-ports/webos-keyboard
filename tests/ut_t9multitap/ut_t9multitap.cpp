@@ -43,11 +43,12 @@ private Q_SLOTS:
     {
         QTest::addColumn<int>("key");
         QTest::addColumn<QString>("cycle");
-        QTest::newRow("1") << int(Qt::Key_1) << ".,?!1";
+        // Traditional T9's English keys, each ending on its digit.
+        QTest::newRow("1") << int(Qt::Key_1) << ",.-()&~`;:'\"!?1";
         QTest::newRow("2") << int(Qt::Key_2) << "abc2";
         QTest::newRow("7") << int(Qt::Key_7) << "pqrs7";
         QTest::newRow("9") << int(Qt::Key_9) << "wxyz9";
-        QTest::newRow("0") << int(Qt::Key_0) << " 0";
+        QTest::newRow("0") << int(Qt::Key_0) << " @_#%[]{}§|^<>\\/=*+0";
         QTest::newRow("star") << int(Qt::Key_Asterisk) << "";
         QTest::newRow("letter") << int(Qt::Key_A) << "";
     }
@@ -57,6 +58,136 @@ private Q_SLOTS:
         QFETCH(int, key);
         QFETCH(QString, cycle);
         QCOMPARE(T9Multitap::cycleFor(Qt::Key(key)), cycle);
+    }
+
+    void languages_data()
+    {
+        QTest::addColumn<QString>("language");
+        QTest::addColumn<int>("key");
+        QTest::addColumn<QString>("cycle");
+        QTest::newRow("de 2") << "de" << int(Qt::Key_2) << QStringLiteral("abcä2");
+        QTest::newRow("de 7") << "de" << int(Qt::Key_7) << QStringLiteral("pqrsß7");
+        QTest::newRow("de 1") << "de" << int(Qt::Key_1)
+                              << QStringLiteral(",.-„“()&~`'\";:!?1");
+        QTest::newRow("de_DE") << "de_DE" << int(Qt::Key_2) << QStringLiteral("abcä2");
+        QTest::newRow("pt-BR") << "pt-BR" << int(Qt::Key_6) << QStringLiteral("mnoóôõ6");
+        QTest::newRow("FR") << "FR" << int(Qt::Key_9) << QStringLiteral("wxyzÿ9");
+        QTest::newRow("es 1") << "es" << int(Qt::Key_1)
+                              << QStringLiteral(",.-«»()&`~;:'\"!?¡¿1");
+        QTest::newRow("ru 2") << "ru" << int(Qt::Key_2)
+                              << QStringLiteral("абвг2");
+        QTest::newRow("he 3") << "he" << int(Qt::Key_3)
+                              << QStringLiteral("אבג3");
+        // No table of its own: English's keys rather than none.
+        QTest::newRow("zh") << "zh" << int(Qt::Key_2) << "abc2";
+        QTest::newRow("none") << "" << int(Qt::Key_2) << "abc2";
+    }
+
+    void languages()
+    {
+        QFETCH(QString, language);
+        QFETCH(int, key);
+        QFETCH(QString, cycle);
+        QCOMPARE(T9Multitap::cycleFor(Qt::Key(key), language), cycle);
+    }
+
+    // Every language plugin but pinyin has all ten keys, none of them empty.
+    void everyPluginHasAllKeys_data()
+    {
+        QTest::addColumn<QString>("language");
+        for (const char *code : {"ar", "cs", "da", "de", "en", "es", "fi", "fr", "he",
+                                 "hu", "it", "nl", "no", "pl", "pt", "ru", "sv", "uk"})
+            QTest::newRow(code) << QString::fromLatin1(code);
+    }
+
+    void everyPluginHasAllKeys()
+    {
+        QFETCH(QString, language);
+        for (int digit = 0; digit <= 9; ++digit)
+            QVERIFY2(!T9Multitap::layoutCharacters(language, digit).isEmpty(),
+                     qPrintable(QStringLiteral("key %1").arg(digit)));
+        QVERIFY(T9Multitap::layoutCharacters(language, 10).isEmpty());
+        QVERIFY(T9Multitap::layoutCharacters(language, -1).isEmpty());
+    }
+
+    // An address: 0 and 1 keep what an address can hold, @ and _ first. The
+    // letters are as they are anywhere else.
+    void email_data()
+    {
+        QTest::addColumn<int>("key");
+        QTest::addColumn<QString>("cycle");
+        QTest::newRow("0") << int(Qt::Key_0) << "@_ #%{}|^/=*+0";
+        QTest::newRow("1") << int(Qt::Key_1) << ".-&~`'!?1";
+        QTest::newRow("2") << int(Qt::Key_2) << "abc2";
+    }
+
+    void email()
+    {
+        QFETCH(int, key);
+        QFETCH(QString, cycle);
+        QCOMPARE(T9Multitap::cycleFor(Qt::Key(key), QStringLiteral("en"), true), cycle);
+    }
+
+    // What the press types follows the language and field it was given, and
+    // a character being cycled keeps the ones it began with.
+    void languageIsTakenAsACharacterBegins()
+    {
+        T9Multitap t9;
+        t9.setLanguage(QStringLiteral("de"));
+        QCOMPARE(typed(t9, Qt::Key_2, 4), QStringLiteral("ä"));
+        t9.end();
+        t9.setEmail(true);
+        QCOMPARE(t9.press(Qt::Key_0, false).character, QChar('@'));
+        t9.setLanguage(QStringLiteral("en"));
+        t9.setEmail(false);
+        QCOMPARE(t9.press(Qt::Key_0, true).character, QChar('_'));
+    }
+
+    // A capital stays one through the cycle, and only for that character.
+    void capitalLastsTheCycle()
+    {
+        T9Multitap t9;
+        QCOMPARE(t9.press(Qt::Key_2, false, true).character, QChar('A'));
+        QCOMPARE(t9.press(Qt::Key_2, true).character, QChar('B'));
+        QCOMPARE(t9.press(Qt::Key_2, true, false).character, QChar('C'));
+        QCOMPARE(t9.press(Qt::Key_2, true).character, QChar('2'));
+        QVERIFY(t9.capital());
+        QCOMPARE(t9.press(Qt::Key_3, false).character, QChar('d'));
+        QVERIFY(!t9.capital());
+    }
+
+    // Held as it begins a character: the digit in place of the letter.
+    void holdBeginning()
+    {
+        T9Multitap t9;
+        t9.press(Qt::Key_5, false);
+        const T9Multitap::Hold held = t9.hold();
+        QVERIFY(held.previous.isNull());
+        QCOMPARE(held.digit, QChar('5'));
+        QVERIFY(!t9.cycling());
+    }
+
+    // Held as it walks a cycle on: the letter it walked on from comes back,
+    // the digit after it. 2, then 2 held, is "a2"; a capital stays one.
+    void holdContinuing()
+    {
+        T9Multitap t9;
+        t9.press(Qt::Key_2, false, true);
+        t9.press(Qt::Key_2, true);
+        const T9Multitap::Hold held = t9.hold();
+        QCOMPARE(held.previous, QChar('A'));
+        QCOMPARE(held.digit, QChar('2'));
+        QVERIFY(!t9.cycling());
+    }
+
+    // Nothing being cycled, nothing to hold.
+    void holdNothing()
+    {
+        T9Multitap t9;
+        QVERIFY(t9.hold().digit.isNull());
+        t9.press(Qt::Key_2, false);
+        t9.end();
+        QVERIFY(t9.hold().digit.isNull());
     }
 
     // The same key within the window walks the cycle, each step in place of

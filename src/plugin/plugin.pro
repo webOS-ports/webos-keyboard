@@ -88,6 +88,7 @@ SOURCES += \
     panelstate.cpp \
     periodhold.cpp \
     t9multitap.cpp \
+    t9layouts_generated.cpp \
 #    updatenotifier.cpp \
     luneosapplicationapiwrapper.cpp \
     ../pre/precontroller.cpp \

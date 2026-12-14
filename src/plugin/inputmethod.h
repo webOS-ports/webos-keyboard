@@ -156,6 +156,8 @@ public:
     //! fixes the character being cycled.
     bool t9HandleKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRepeat);
     Q_SLOT void finalizeT9();
+    //! The key of the last keypad press is still down: it types its digit.
+    Q_SLOT void holdT9();
 
     //! Writes "a text field has focus" where a process outside the compositor
     //! can read it; see the implementation for who wants it and why.

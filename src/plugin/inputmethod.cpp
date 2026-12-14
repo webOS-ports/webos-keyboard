@@ -170,6 +170,13 @@ InputMethod::InputMethod(MAbstractInputMethodHost *host)
     d->t9Timer->setSingleShot(true);
     d->t9Timer->setInterval(1500); // multi-tap commit window: academic (MacKenzie) 1.5s; Android uses 2s
     connect(d->t9Timer, SIGNAL(timeout()), this, SLOT(finalizeT9()));
+    // How long a keypad key is held before it types its digit. A choice, not
+    // a measurement: well past a tap, which was down for 98-122ms where it
+    // was timed (3ac01e51), and short enough not to feel like waiting.
+    d->t9HoldTimer = new QTimer(this);
+    d->t9HoldTimer->setSingleShot(true);
+    d->t9HoldTimer->setInterval(500);
+    connect(d->t9HoldTimer, SIGNAL(timeout()), this, SLOT(holdT9()));
 
     // The keyboard the profile matched names its own layout, and the framework
     // reports it onward as PalmSystem.deviceInfo.keyboardType. Connected rather
@@ -655,18 +662,34 @@ bool InputMethod::t9HandleKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRe
         return false;
     }
 
-    // Act on the press; swallow the release.
-    if (keyType != QEvent::KeyPress)
+    // Act on the press; swallow the release. Let go before the hold timer
+    // fired, it was a tap.
+    if (keyType != QEvent::KeyPress) {
+        d->t9HoldTimer->stop();
         return true;
+    }
 
     // The same key within the window advances the character in place; any
     // other press fixes the one before it (if any) and starts anew. Fixed
     // before the new one is begun: committing can come straight back here as
     // update() or reset(), which end the cycle.
     const bool sameCharacter = d->t9.cycling() && d->t9.key() == keyCode && d->t9Timer->isActive();
+    bool capital = false;
     if (!sameCharacter) {
         finalizeT9();
         d->t9Commits = d->hiddenText;
+        // What is on the keys - German 2 has an ä - and, in an address field,
+        // @ first on 0.
+        d->t9.setLanguage(d->activeLanguage);
+        d->t9.setEmail(d->contentType == EmailContentType);
+        // A capital as a physical keyboard's letter gets one (see
+        // processKeyEvent()): a latched Shift, spent here, or the start of a
+        // sentence. Asked once, as the character begins; walking on to the
+        // next letter of the key keeps it.
+        const bool shiftLatched = d->hardwareKeyboard.shiftLatchActive();
+        capital = shiftLatched || d->editor.atAutoCapsPosition();
+        if (shiftLatched)
+            d->hardwareKeyboard.consumeShiftLatch();
         // A word typed on the screen keys is in the preedit too: the character
         // goes on the end of it rather than in its place ("the", then 2-2, was
         // "b"), and the word goes in whole when the character is done.
@@ -674,7 +697,7 @@ bool InputMethod::t9HandleKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRe
         // commit come back mid-cycle and end it.
         d->t9Before = d->t9Commits ? QString() : d->editor.text()->preedit();
     }
-    const T9Multitap::Step step = d->t9.press(keyCode, sameCharacter);
+    const T9Multitap::Step step = d->t9.press(keyCode, sameCharacter, capital);
     const QString character(step.character);
     qCInfo(lcKeys, "t9: '%s' (index %d of \"%s\")%s",
             d->hiddenText ? "*" : qPrintable(character), d->t9.index(), d->hiddenText ? "*" : qPrintable(cycle),
@@ -694,7 +717,45 @@ bool InputMethod::t9HandleKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRe
         d->editor.replacePreedit(d->t9Before + character);
     }
     d->t9Timer->start();
+    d->t9HoldTimer->start();
     return true;
+}
+
+//! \brief The key of the last keypad press has been held: types its digit.
+//!
+//! The press already put up a letter, so that goes: the digit takes its
+//! place, or, when the press had walked a cycle on, follows the letter the
+//! press walked on from (2, then 2 held: "a2"). The digit is a character on
+//! its own and is done at once - the next press starts a new one.
+void InputMethod::holdT9()
+{
+    Q_D(InputMethod);
+
+    if (!d->t9.cycling())
+        return;
+
+    const bool committed = d->t9Commits;
+    const QString before = d->t9Before;
+    const T9Multitap::Hold held = d->t9.hold();
+    if (held.digit.isNull())
+        return;
+    // Cleared before the editor is touched, as in finalizeT9(): committing
+    // can come straight back here as update() or reset().
+    d->resetT9();
+
+    QString text;
+    if (!held.previous.isNull())
+        text += held.previous;
+    text += held.digit;
+    qCInfo(lcKeys, "t9: held, '%s'", d->hiddenText ? "*" : qPrintable(text));
+
+    if (committed) {
+        // The letter on screen is the last character committed: replace it.
+        inputMethodHost()->sendCommitString(text, -1, 1);
+    } else {
+        d->editor.replacePreedit(before + text);
+        d->editor.commit();
+    }
 }
 
 //! \brief Commits the character currently being cycled, if any.

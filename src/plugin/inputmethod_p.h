@@ -141,6 +141,9 @@ public:
     //! being cycled was begun: the character goes on the end of it.
     QString t9Before;
     QTimer *t9Timer;
+    //! Runs while the key of the last keypad press is down; firing, the key
+    //! has been held and types its digit (holdT9()). Stopped by the release.
+    QTimer *t9HoldTimer;
     //! The focused field hides what is typed in it (a password), from the
     //! last update().
     bool hiddenText;
@@ -171,6 +174,7 @@ public:
         , t9()
         , t9Commits(false)
         , t9Timer(nullptr)
+        , t9HoldTimer(nullptr)
         , hiddenText(false)
     {
         applicationApiWrapper->setGeometryItem(m_geometry);
@@ -601,6 +605,8 @@ public:
     {
         if (t9Timer)
             t9Timer->stop();
+        if (t9HoldTimer)
+            t9HoldTimer->stop();
         t9.end();
         t9Commits = false;
         t9Before.clear();
