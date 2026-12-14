@@ -273,7 +273,6 @@ private:
 
     Shift m_shift = Shift::Off;
     bool m_autoShift = false;
-    qint64 m_lastShiftTap;
     Alt m_alt = Alt::Off;
     qint64 m_lastAltTap;
     Page m_page = Page::Letters;

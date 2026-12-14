@@ -10,6 +10,7 @@ HEADERS += \
     logic/hunspelldictionary.h \
     logic/userwords.h \
     logic/correction.h \
+    logic/wordcounts.h \
     logic/abstractlanguagefeatures.h \
     logic/eventhandler.h \
     logic/languageplugininterface.h \
@@ -22,6 +23,7 @@ SOURCES += \
     logic/abstractwordengine.cpp \
     logic/wordengine.cpp \
     logic/correction.cpp \
+    logic/wordcounts.cpp \
     logic/eventhandler.cpp \
 
 DEPENDPATH += $$LOGIC_DIR

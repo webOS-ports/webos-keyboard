@@ -18,14 +18,19 @@
 
 #include "correction.h"
 #include "hunspelldictionary.h"
+#include "wordcounts.h"
 
 #include <QHash>
 #include <QSet>
+#include <QTemporaryDir>
 #include <QtTest>
+
+#include <sqlite3.h>
 
 using MaliitKeyboard::Logic::Correction;
 using MaliitKeyboard::Logic::hunspellDictionary;
 using MaliitKeyboard::Logic::hunspellDictionaries;
+namespace WordCounts = MaliitKeyboard::Logic::WordCounts;
 
 namespace {
 
@@ -38,12 +43,15 @@ struct FakeDictionary
 {
     QSet<QString> words;
     QHash<QString, QStringList> suggestions;
+    //! Word counts' scores, as WordCounts gives them; empty for none.
+    QHash<QString, int> scores;
 
     Correction::Dictionary dictionary() const
     {
         Correction::Dictionary d;
         d.spell = [this](const QString &w) { return words.contains(w); };
         d.suggest = [this](const QString &w) { return suggestions.value(w); };
+        if (!scores.isEmpty()) d.score = [this](const QString &w) { return scores.value(w); };
         return d;
     }
 };
@@ -215,6 +223,151 @@ private Q_SLOTS:
         // An elision's word, looked up on its own.
         fake.suggestions.insert(QStringLiteral("ecole"), { QStringLiteral("école") });
         QCOMPARE(Correction::choose(typed, language, fake.dictionary(), predicted), expected);
+    }
+
+    /*
+     * Short words keep their case (Android 1.4.4): a two-letter capital is a
+     * chemical symbol or the end of a name, a rare three-letter one no
+     * likelier. "ok" is "OK"; "Ok" stays (it once went to "O"). Suggestions
+     * are hunspell's en_US.
+     */
+    void shortWordsKeepTheirCase_data()
+    {
+        QTest::addColumn<QString>("typed");
+        QTest::addColumn<QStringList>("suggested");
+        QTest::addColumn<int>("score");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("os") << "os" << QStringList{ "OS", "och", "so", "Os", "is" } << 0 << "os";
+        QTest::newRow("ur") << "ur" << QStringList{ "Ur", "yr", "u", "r", "urn", "our" } << 0 << "ur";
+        QTest::newRow("cd") << "cd" << QStringList{ "CD", "dc", "Cd", "cs" } << 0 << "cd";
+        QTest::newRow("ok") << "ok" << QStringList{ "OK", "och", "pk" } << 0 << "OK";
+        QTest::newRow("Ok") << "Ok" << QStringList{ "OK", "O", "K", "Os" } << 0 << "Ok";
+        QTest::newRow("jan, rare") << "jan" << QStringList{ "Jan", "jab", "jam" } << 11 << "jan";
+        QTest::newRow("tim, common") << "tim" << QStringList{ "chm", "teem", "Tim" } << 15 << "Tim";
+        QTest::newRow("tim, no counts") << "tim" << QStringList{ "chm", "teem", "Tim" } << -1 << "Tim";
+        QTest::newRow("london: long") << "london" << QStringList{ "London" } << 0 << "London";
+    }
+
+    void shortWordsKeepTheirCase()
+    {
+        QFETCH(QString, typed);
+        QFETCH(QStringList, suggested);
+        QFETCH(int, score);
+        FakeDictionary fake;
+        fake.suggestions.insert(typed, suggested);
+        if (score >= 0) fake.scores.insert(QStringLiteral("the"), 25);
+        if (score > 0) fake.scores.insert(typed.toLower(), score);
+        QTEST(Correction::choose(typed, QStringLiteral("en"), fake.dictionary(), {}), "expected");
+    }
+
+    // English words hunspell lacks (Android 1.4.4's words.txt): kept, or given their capitals.
+    void extraWords()
+    {
+        FakeDictionary fake;
+        fake.suggestions.insert(QStringLiteral("usb"), { QStringLiteral("USB"), QStringLiteral("sub") });
+        fake.suggestions.insert(QStringLiteral("lol"), { QStringLiteral("lo"), QStringLiteral("ll") });
+        fake.suggestions.insert(QStringLiteral("haha"), { QStringLiteral("aha"), QStringLiteral("ha ha") });
+        const auto en = [&](const char *w) {
+            return Correction::choose(QString::fromLatin1(w), QStringLiteral("en"), fake.dictionary(), {});
+        };
+        QCOMPARE(en("usb"), QStringLiteral("USB"));
+        QCOMPARE(en("lol"), QStringLiteral("lol"));
+        QCOMPARE(en("Lol"), QStringLiteral("Lol"));
+        QCOMPARE(en("haha"), QStringLiteral("haha"));
+        QCOMPARE(en("gmail"), QStringLiteral("Gmail"));
+        QCOMPARE(en("urls"), QStringLiteral("URLs"));
+        // English only.
+        QCOMPARE(Correction::choose(QStringLiteral("lol"), QStringLiteral("de"), fake.dictionary(), {}),
+                 QStringLiteral("lo"));
+        QVERIFY(Correction::extraWord(QStringLiteral("think"), QStringLiteral("en")).isEmpty());
+    }
+
+    // What a slip costs, Android 1.4.4's: the key next door is likelier than a letter dropped.
+    void slipCost()
+    {
+        const auto cost = [](const char *typed, const char *word, const QStringList &rows = QStringList()) {
+            return Correction::slipCost(QString::fromUtf8(typed), QString::fromUtf8(word), rows);
+        };
+        QCOMPARE(cost("the", "the"), 0.f);
+        QCOMPARE(cost("trest", "treat"), 0.6f);           // s is next to a
+        QVERIFY(qFuzzyCompare(cost("trest", "rest"), 0.9f + 0.3f));   // t too many, by the r, and a first letter
+        QCOMPARE(cost("taht", "that"), 0.6f);             // swapped
+        QCOMPARE(cost("hte", "the"), 0.6f);               // swapped first letters are no wrong first letter
+        QCOMPARE(cost("lok", "look"), 0.5f);              // one of a pair missed
+        QCOMPARE(cost("thw", "the"), 0.6f);
+        QCOMPARE(cost("yu", "you"), 0.9f);                // missed
+        QVERIFY(qFuzzyCompare(cost("yu", "yew"), 1.1f + 0.9f));
+        QCOMPARE(cost("tood", "good"), 0.6f + 0.3f);      // the first letter, next door
+        // German keys: Z is next to T, Y to X.
+        const QStringList qwertz = { "qwertzuiop", "asdfghjkl", "yxcvbnm" };
+        QCOMPARE(cost("tzp", "typ", qwertz), 1.3f);
+        QCOMPARE(cost("xz", "xy", qwertz), 1.3f);
+        QCOMPARE(cost("yx", "yy", qwertz), 0.6f);
+    }
+
+    /*
+     * With word counts, the likeliest of the checker's words: how common
+     * against how likely the slip. Suggestions are hunspell's en_US for these
+     * typos, in its order; the counts are as the mako's English database has
+     * them (WordCounts::score).
+     */
+    void ranked_data()
+    {
+        QTest::addColumn<QString>("typed");
+        QTest::addColumn<QStringList>("suggested");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("trest") << "trest" << QStringList{ "treat", "test", "rest", "truest", "tress" } << "treat";
+        QTest::newRow("upfate") << "upfate" << QStringList{ "update", "up fate", "up-fate" } << "update";
+        QTest::newRow("yu") << "yu" << QStringList{ "yew", "y", "u", "you", "yum", "yup" } << "you";
+        QTest::newRow("thuink") << "thuink" << QStringList{ "thunk", "think" } << "think";
+        QTest::newRow("loopk") << "loopk" << QStringList{ "loop", "look", "loops", "loo pk" } << "look";
+        QTest::newRow("tve") << "tve" << QStringList{ "vet", "tee", "eve", "tie", "the" } << "the";
+        QTest::newRow("Ths") << "Ths" << QStringList{ "ts", "this", "thus", "the", "tho" } << "The";
+        QTest::newRow("hte") << "hte" << QStringList{ "the", "ht", "he", "hate" } << "the";
+        QTest::newRow("ofthe") << "ofthe" << QStringList{ "of the", "oft he", "often" } << "of the";
+        QTest::newRow("alot") << "alot" << QStringList{ "a lot", "alto", "allot" } << "a lot";
+        QTest::newRow("no part word") << "xauto" << QStringList{ "-auto", "Xanto" } << "Xanto";
+        QTest::newRow("nothing") << "xyzzq" << QStringList() << "xyzzq";
+    }
+
+    void ranked()
+    {
+        QFETCH(QString, typed);
+        QFETCH(QStringList, suggested);
+        FakeDictionary fake;
+        fake.suggestions.insert(typed, suggested);
+        // database_en.db's counts, scored: the commonest 3947 times.
+        const QList<QPair<const char *, int>> counts = {
+            { "the", 3947 }, { "of", 1800 }, { "a", 1700 }, { "you", 1515 }, { "this", 520 }, { "what", 400 },
+            { "think", 127 }, { "look", 91 }, { "lot", 60 }, { "thus", 30 }, { "test", 12 }, { "rest", 20 },
+            { "treat", 6 }, { "update", 2 }, { "tie", 8 }, { "loop", 0 }, { "up", 600 }, { "he", 900 },
+            { "hate", 10 }, { "eve", 3 },
+        };
+        for (const auto &c : counts)
+            if (c.second > 0) fake.scores.insert(QString::fromLatin1(c.first), WordCounts::score(c.second, 3947));
+        QTEST(Correction::choose(typed, QStringLiteral("en"), fake.dictionary(), {}), "expected");
+    }
+
+    // The counts, from a presage database: lower case, the commonest 25.
+    void wordCountsFromPresage()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = WordCounts::presageFile(QStringLiteral("en"), dir.path());
+        QVERIFY(QDir().mkpath(dir.path() + QStringLiteral("/en")));
+        sqlite3 *db = nullptr;
+        QCOMPARE(sqlite3_open(file.toUtf8().constData(), &db), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(db, "CREATE TABLE _1_gram (word TEXT, count INTEGER);"
+                                  "INSERT INTO _1_gram VALUES ('the', 1000), ('Tim', 5), ('tim', 5), ('zzz', 0);",
+                              nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite3_close(db);
+        const QHash<QString, int> c = WordCounts::fromPresage(file);
+        QCOMPARE(c.value(QStringLiteral("the")), 25);
+        QCOMPARE(c.value(QStringLiteral("tim")), WordCounts::score(10, 1000));
+        QVERIFY(!c.contains(QStringLiteral("Tim")));
+        QVERIFY(!c.contains(QStringLiteral("zzz")));
+        QVERIFY(WordCounts::fromPresage(dir.path() + QStringLiteral("/none.db")).isEmpty());
+        QCOMPARE(WordCounts::score(1, 1000), 10 + int(std::lround(15 * 1.0 / std::log2(1001.0))));
     }
 
     // Rule 1 on its own, for presage's next words: English only, other words untouched.
