@@ -584,6 +584,8 @@ void InputMethod::reset()
 {
     Q_D(InputMethod);
 
+    if (!d->editor.text()->preedit().isEmpty())
+        qCInfo(lcKeys, "preedit dropped: the application reset the input method");
     d->dropPreedit();
     d->autocapUndoLetter.clear();
 }
@@ -758,6 +760,7 @@ void InputMethod::holdT9()
         qCInfo(lcKeys, "t9: held, '%s'", qPrintable(text));
         d->editor.replacePreedit(text);
         d->editor.commit();
+        d->preeditCommitted(int(text.length()));
         return;
     }
 
@@ -785,6 +788,7 @@ void InputMethod::holdT9()
     } else {
         d->editor.replacePreedit(before + text);
         d->editor.commit();
+        d->preeditCommitted(int((before + text).length()));
     }
 }
 
@@ -864,8 +868,10 @@ int InputMethod::t9PredictiveKey(QEvent::Type keyType, Qt::Key keyCode)
             return -1;
         if (press) {
             if (d->t9Predictive.active()) {
-                d->editor.commit();
+                const int length = int(d->editor.text()->preedit().length());
                 d->resetT9();
+                d->editor.commit();
+                d->preeditCommitted(length);
             }
             finalizeT9();
             d->t9PredictiveOff = !d->t9PredictiveOff;
@@ -900,6 +906,7 @@ int InputMethod::t9PredictiveKey(QEvent::Type keyType, Qt::Key keyCode)
                 qCInfo(lcKeys, "t9: '%s' and a space", qPrintable(text));
                 // The word as chosen: the language's appendix (a space) after it.
                 d->editor.replaceAndCommitPreedit(text);
+                d->preeditCommitted(-1);
             } else {
                 Key space;
                 space.setAction(Key::ActionSpace);
@@ -974,9 +981,11 @@ int InputMethod::t9PredictiveKey(QEvent::Type keyType, Qt::Key keyCode)
     // goes on - to multi-tap's punctuation, or to the application.
     d->t9PredictiveHoldKey = Qt::Key_unknown;
     if (d->t9Predictive.active()) {
-        qCInfo(lcKeys, "t9: '%s' as it is", qPrintable(d->t9Before + d->t9Predictive.word()));
+        const QString text = d->t9Before + d->t9Predictive.word();
+        qCInfo(lcKeys, "t9: '%s' as it is", qPrintable(text));
         d->resetT9();
         d->editor.commit();
+        d->preeditCommitted(int(text.length()));
     }
     return -1;
 }
@@ -1823,11 +1832,22 @@ void InputMethod::update()
         // typed here into wherever the cursor went.
         const int preeditLength = d->editor.text()->preedit().length();
 
+        // Text the keypad committed in front of the preedit widens that span
+        // until the application's cursor is seen past it (preeditCommitted()).
+        const int committed = d->preeditCommittedLength;
+
         if (preeditLength < 1 || d->preeditCursorAnchor < 0) {
             d->preeditCursorAnchor = position;
+            d->preeditCommittedLength = 0;
         } else if (position < d->preeditCursorAnchor
-                   || position > d->preeditCursorAnchor + preeditLength) {
+                   || position > d->preeditCursorAnchor + committed + preeditLength) {
+            qCInfo(lcKeys, "preedit dropped: cursor %d outside [%d, %d]",
+                   position, d->preeditCursorAnchor,
+                   d->preeditCursorAnchor + committed + preeditLength);
             d->dropPreedit();
+        } else if (committed > 0 && position >= d->preeditCursorAnchor + committed) {
+            d->preeditCursorAnchor += committed;
+            d->preeditCommittedLength = 0;
         }
 
         d->editor.text()->setSurrounding(text);
