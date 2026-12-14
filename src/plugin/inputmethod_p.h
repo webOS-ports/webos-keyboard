@@ -9,6 +9,7 @@
 #include "keyboardsettings.h"
 #include "panelstate.h"
 #include "t9multitap.h"
+#include "t9predictive.h"
 
 #include "logic/layoutupdater.h"
 #include "logic/eventhandler.h"
@@ -144,6 +145,17 @@ public:
     //! Runs while the key of the last keypad press is down; firing, the key
     //! has been held and types its digit (holdT9()). Stopped by the release.
     QTimer *t9HoldTimer;
+    //! Predictive T9: one press per letter, the word they spell offered
+    //! (see T9Predictive). On in free text where the language has a word
+    //! list; # turns it off and on. t9Dictionary is the active language's
+    //! list, loaded when first wanted; t9DictionaryLanguage says whose.
+    T9Predictive t9Predictive;
+    T9Dictionary t9Dictionary;
+    QString t9DictionaryLanguage;
+    bool t9PredictiveOff;
+    //! The key whose hold t9HoldTimer waits on in predictive T9, and that 0,
+    //! which is space on its release, is down.
+    Qt::Key t9PredictiveHoldKey;
     //! The focused field hides what is typed in it (a password), from the
     //! last update().
     bool hiddenText;
@@ -175,6 +187,8 @@ public:
         , t9Commits(false)
         , t9Timer(nullptr)
         , t9HoldTimer(nullptr)
+        , t9PredictiveOff(false)
+        , t9PredictiveHoldKey(Qt::Key_unknown)
         , hiddenText(false)
     {
         applicationApiWrapper->setGeometryItem(m_geometry);
@@ -608,6 +622,8 @@ public:
         if (t9HoldTimer)
             t9HoldTimer->stop();
         t9.end();
+        t9Predictive.reset();
+        t9PredictiveHoldKey = Qt::Key_unknown;
         t9Commits = false;
         t9Before.clear();
     }

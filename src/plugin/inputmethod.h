@@ -158,6 +158,14 @@ public:
     Q_SLOT void finalizeT9();
     //! The key of the last keypad press is still down: it types its digit.
     Q_SLOT void holdT9();
+    //! Predictive T9's part of t9HandleKey: 1 the key is taken, 0 it goes to
+    //! the application, -1 multi-tap is to have it.
+    int t9PredictiveKey(QEvent::Type keyType, Qt::Key keyCode);
+    //! Puts predictive T9's word in the preedit and its words on the bar.
+    void showT9Word();
+    //! Whether predictive T9 types in the focused field, loading the
+    //! language's word list the first time it is asked.
+    bool t9PredictiveWanted();
 
     //! Writes "a text field has focus" where a process outside the compositor
     //! can read it; see the implementation for who wants it and why.

@@ -60,6 +60,7 @@ HEADERS += \
     keypairing.h \
     periodhold.h \
     t9multitap.h \
+    t9predictive.h \
 #    updatenotifier.h \
     luneosapplicationapiwrapper.h \
     ../pre/precontroller.h \
@@ -88,6 +89,7 @@ SOURCES += \
     panelstate.cpp \
     periodhold.cpp \
     t9multitap.cpp \
+    t9predictive.cpp \
     t9layouts_generated.cpp \
 #    updatenotifier.cpp \
     luneosapplicationapiwrapper.cpp \
