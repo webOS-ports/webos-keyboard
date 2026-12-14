@@ -35,8 +35,8 @@ namespace Pre {
  * style and Hold for More):
  *
  *   "keyboard": { ..., "pre": { "style": "orange",
- *                               "holdForMore": false, "vibrate": false,
- *                               "followShift": false, "swipe": true,
+ *                               "holdForMore": false, "vibrate": true,
+ *                               "vibrateLevel": 2, "followShift": true, "swipe": true,
  *                               "doubleSpacePeriod": true, "emojiSuggestions": false,
  *                               "numberRow": false, "hideKeyDigits": false,
  *                               "recentEmoji": ["🙂"] } }
@@ -55,10 +55,10 @@ struct Settings
     Height height = Height::Medium;
     //! Press and hold a key for its extra characters (accents, more symbols), each such key dotted.
     bool holdForMore = false;
-    //! A vibration as each key goes down...
-    bool vibrate = false;
-    //! ...this strong: 1 (Light), 2 (Firmer) or 3 (Strong).
-    int vibrateLevel = 1;
+    //! A vibration as each key goes down (on till the owner turns it off)...
+    bool vibrate = true;
+    //! ...this strong: 1 (Light), 2 (Firmer, the middle one, unless set) or 3 (Strong).
+    int vibrateLevel = 2;
     static constexpr int VIBRATE_LEVELS = 3;
     /*!
      * A key's buzz at the chosen strength, in ms: 20, 40 or 70. LuneOS's
@@ -68,8 +68,8 @@ struct Settings
      * up in 12 to 30 ms, and those could not be told apart.
      */
     int keyBuzzMs() const;
-    //! The letters on the keys follow Shift (small till it is on); off, they are capitals, as printed on the Pre.
-    bool followShift = false;
+    //! The letters on the keys follow Shift (small till it is on; unless set); off, they are capitals, as printed on the Pre.
+    bool followShift = true;
     /*!
      * Swipe to type: a finger drawn across the letters types the word they
      * spell. The controller turns it off for a language with no words to

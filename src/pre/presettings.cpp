@@ -40,9 +40,9 @@ Settings Settings::fromJson(const QJsonObject &pre, Settings into)
     const QString style = pre.value(QLatin1String("style")).toString();
     s.style = style == QLatin1String("white") ? Style::White : Style::Orange;
     s.holdForMore = flag(pre, "holdForMore", false);
-    s.vibrate = flag(pre, "vibrate", false);
-    s.vibrateLevel = std::clamp(pre.value(QLatin1String("vibrateLevel")).toInt(1), 1, VIBRATE_LEVELS);
-    s.followShift = flag(pre, "followShift", false);
+    s.vibrate = flag(pre, "vibrate", true);
+    s.vibrateLevel = std::clamp(pre.value(QLatin1String("vibrateLevel")).toInt(2), 1, VIBRATE_LEVELS);
+    s.followShift = flag(pre, "followShift", true);
     s.swipe = flag(pre, "swipe", true);
     s.doubleSpacePeriod = flag(pre, "doubleSpacePeriod", true);
     s.emojiSuggestions = flag(pre, "emojiSuggestions", false);

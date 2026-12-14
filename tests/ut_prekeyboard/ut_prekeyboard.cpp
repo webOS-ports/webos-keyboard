@@ -773,19 +773,30 @@ private Q_SLOTS:
         QVERIFY(view.m_menu.isEmpty());
     }
 
-    // Vibration only when it is switched on, a long press included.
+    // Vibration only when it is on: on till the owner turns it off, at Firmer, a long press included.
     void vibratesOnlyWhenAsked()
     {
         Recorder rec;
         Pre::Controller c;
         c.setBridge(rec.bridge());
+        c.setPrefs(QJsonObject{ { QStringLiteral("vibrate"), false } });
         c.hapticKey();
         c.hapticLongPress();
         QVERIFY(rec.calls.isEmpty());
-        c.setPrefs(QJsonObject{ { QStringLiteral("vibrate"), true } });
+        c.setPrefs(QJsonObject());
+        c.hapticKey();
         c.hapticLongPress();
-        QCOMPARE(rec.calls.size(), 1);
-        QVERIFY(rec.calls.first().contains(QStringLiteral("\"duration\":45")));
+        QCOMPARE(rec.calls.size(), 2);
+        QVERIFY(rec.calls[0].contains(QStringLiteral("\"duration\":40")));
+        QVERIFY(rec.calls[1].contains(QStringLiteral("\"duration\":65")));
+    }
+
+    // Unset, the letters are small till Shift, as Text Assist shows them.
+    void smallLettersUnlessSet()
+    {
+        QVERIFY(Pre::Settings().followShift);
+        QVERIFY(Pre::Settings::fromJson(QJsonObject()).followShift);
+        QVERIFY(!Pre::Settings::fromJson(QJsonObject{ { QStringLiteral("followShift"), false } }).followShift);
     }
 
     /*
@@ -831,7 +842,7 @@ private Q_SLOTS:
      * Light, Firmer and Strong: each a longer buzz than the one before (the
      * vibrator takes no strength), far enough apart to be felt on an on/off
      * motor that hardly spins up in 30 ms, and a long press 25 ms more than a
-     * key. Anything else read is Light or Strong.
+     * key. Anything else read is Light or Strong; nothing read is Firmer.
      */
     void vibrationHasThreeStrengths()
     {
@@ -853,7 +864,7 @@ private Q_SLOTS:
         QCOMPARE(hold, (QList<int>{ 45, 65, 95 }));
         QCOMPARE(Pre::Settings::fromJson(QJsonObject{ { QStringLiteral("vibrateLevel"), 0 } }).vibrateLevel, 1);
         QCOMPARE(Pre::Settings::fromJson(QJsonObject{ { QStringLiteral("vibrateLevel"), 9 } }).vibrateLevel, 3);
-        QCOMPARE(Pre::Settings::fromJson(QJsonObject()).vibrateLevel, 1);
+        QCOMPARE(Pre::Settings::fromJson(QJsonObject()).vibrateLevel, 2);
     }
 
     /*
@@ -1547,6 +1558,8 @@ private Q_SLOTS:
         b.collapse = [&rec] { rec.calls << QStringLiteral("collapse"); };
         Pre::Controller c;
         c.setBridge(b);
+        // No buzz among the calls.
+        c.setPrefs(QJsonObject{ { QStringLiteral("vibrate"), false } });
         c.setDataDir(QStringLiteral(PRE_DATA_DIR));
         c.setKeyboardState(true, false, { QStringLiteral("en") }, QStringLiteral("en"));
         Pre::KeyboardView view;
