@@ -17,12 +17,20 @@ the text presage's word prediction is built from; see plugins/CORPORA.md): how
 often each word occurs there. A word of the corpus that is on the keys but not
 in the dictionary is taken too, when it occurs at least --min-corpus times.
 
+A language with no hunspell dictionary worth the name (Arabic, Finnish) can
+be given a word list instead, or as well: --wordlist, in the format Android
+keyboards ship theirs in (AOSP's "combined" lists; AnySoftKeyboard's language
+packs), one " word=...,f=N" line per word, gzipped or not. Its words are taken
+as the corpus's are, and f, how often the word is used on a 0-255 scale, ranks
+them ahead of the corpus's count.
+
 What is on each key comes from src/plugin/t9layouts_generated.cpp, the table
 multi-tap uses, so the two cannot disagree. A letter that is not on any key in
 the language (é in a German word) is typed as the letter it is written on:
 its base letter, e.
 
-    python3 tools/hunspell2t9.py --all /usr/share/hunspell --output-dir t9
+    python3 tools/hunspell2t9.py --all /usr/share/hunspell --output-dir t9 \\
+        --wordlist ar=lulua.combined.gz --wordlist fi=fi_wordlist.combined.gz
 
 or one language:
 
@@ -38,6 +46,7 @@ stems, then the forms nearest to them, the shorter first.
 """
 import argparse
 import collections
+import gzip
 import pathlib
 import re
 import struct
@@ -327,11 +336,44 @@ def corpus_counts(paths):
     return counts, written
 
 
+# --- A word list ----------------------------------------------------------------
+
+def read_wordlist(path):
+    """word -> f (0-255) from an AOSP "combined" word list, gzipped or not.
+    The header line, shortcuts and entries marked not_a_word are skipped; a
+    word listed twice keeps its higher f."""
+    opener = gzip.open if str(path).endswith(".gz") else open
+    found = {}
+    with opener(path, "rt", encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if not line.startswith(" word="):
+                continue
+            fields = {}
+            # The word itself may hold a comma; it is everything up to ",f=".
+            body = line.strip()[len("word="):]
+            word, sep, rest = body.partition(",f=")
+            if not sep:
+                continue
+            for item in ("f=" + rest).split(","):
+                key, _, value = item.partition("=")
+                fields[key] = value
+            if fields.get("not_a_word") == "true":
+                continue
+            try:
+                f = int(fields.get("f", "0"))
+            except ValueError:
+                continue
+            if f > found.get(word, -1):
+                found[word] = f
+    return found
+
+
 # --- Every language plugin ---------------------------------------------------
 
 # Plugin language -> the hunspell dictionary in hunspell-dictionaries it is
-# spelled with. None: there is none (Arabic, Finnish); the corpus alone is the
-# list. The pinyin plugin has no letters on its keys and no list.
+# spelled with. None: there is none (Arabic, Finnish); the corpus, and a
+# --wordlist if one is given, are the list. The pinyin plugin has no letters
+# on its keys and no list.
 DICTIONARIES = {
     "ar": None, "cs": "cs", "da": "da", "de": "de", "en": "en_US", "es": "es",
     "fi": None, "fr": "fr", "he": "he", "hu": "hu", "it": "it", "nl": "nl",
@@ -339,7 +381,11 @@ DICTIONARIES = {
 }
 
 
-def build_all(hunspell_dir, output_dir, min_corpus, max_words):
+def build_all(hunspell_dir, output_dir, min_corpus, max_words, wordlists=None):
+    wordlists = wordlists or {}
+    unknown = set(wordlists) - set(DICTIONARIES)
+    if unknown:
+        raise SystemExit("--wordlist for a language with no plugin: %s" % ", ".join(sorted(unknown)))
     output_dir = pathlib.Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     for language, name in sorted(DICTIONARIES.items()):
@@ -351,15 +397,28 @@ def build_all(hunspell_dir, output_dir, min_corpus, max_words):
                 dictionary = str(candidate)
             else:
                 print("%s: no %s.dic in %s - the corpus only" % (language, name, hunspell_dir), file=sys.stderr)
-        build(language, dictionary, corpus, min_corpus, output_dir / ("%s.t9" % language), max_words)
+        build(language, dictionary, corpus, min_corpus, output_dir / ("%s.t9" % language), max_words,
+              wordlist=wordlists.get(language))
 
 
 # --- Main ---------------------------------------------------------------------
 
-def build(language, dictionary, corpus, min_corpus, output, max_words=MAX_WORDS, quiet=False):
+def build(language, dictionary, corpus, min_corpus, output, max_words=MAX_WORDS, quiet=False, wordlist=None):
     started = time.time()
     mapping = read_layout(language)
     counts, written = corpus_counts(corpus)
+
+    # The word list's f, by the word in lower case, and as written: it ranks
+    # ahead of the corpus's count, which only breaks its ties.
+    listed = read_wordlist(wordlist) if wordlist else {}
+    listed_lower = {}
+    for word, f in listed.items():
+        if f > listed_lower.get(word.lower(), -1):
+            listed_lower[word.lower()] = f
+    weight = 1000000
+
+    def score(word):
+        return listed_lower.get(word.lower(), 0) * weight + counts.get(word.lower(), 0)
 
     # word -> tier: 0 the corpus uses it, then as Hunspell.expand() says.
     tiers = {}
@@ -399,19 +458,34 @@ def build(language, dictionary, corpus, min_corpus, output, max_words=MAX_WORDS,
         for word in forbidden:
             tiers.pop(word, None)
 
+    # The word list's words are used words, as the corpus's are. Written as
+    # the list has them: of "Good" and "good" the more used, the plain one
+    # on a tie.
+    for word, f in listed.items():
+        if not typable(word) or sequence_of(word, mapping) is None:
+            continue
+        other = word.lower() if word != word.lower() else None
+        if other is not None and listed.get(other, -1) >= f:
+            continue
+        tiers[word] = 0
+
     # "Good" beside "good": the capital is the keyboard's to add, at the start
     # of a sentence, so one of the two goes. The lower case one, unless the
     # corpus writes the word with its capital nearly always (English I) - a
     # count that sentence starts alone do not reach.
     for word in [w for w in tiers if w != w.lower() and w.lower() in tiers]:
         lower = word.lower()
-        if written[word] > 10 * written[lower]:
+        if listed and (word in listed or lower in listed):
+            keep_capital = listed.get(word, -1) > listed.get(lower, -1)
+        else:
+            keep_capital = written[word] > 10 * written[lower]
+        if keep_capital:
             del tiers[lower]
         else:
             del tiers[word]
     # Hunspell lists the letters of the alphabet and abbreviations as words
     # ("h", "Md"). Of one or two letters, only those the corpus uses.
-    for word in [w for w in tiers if len(w) <= 2 and counts.get(w.lower(), 0) == 0]:
+    for word in [w for w in tiers if len(w) <= 2 and score(w) == 0]:
         del tiers[word]
 
     # What the corpus has that the dictionary does not: compounds, mostly.
@@ -434,12 +508,16 @@ def build(language, dictionary, corpus, min_corpus, output, max_words=MAX_WORDS,
     # Too many to carry (Czech, Polish and Ukrainian make three million
     # forms): the corpus's words, then the stems, then the forms nearest to
     # them, the shorter first.
-    ranked = sorted(tiers, key=lambda w: (tiers[w], len(w), -counts.get(w.lower(), 0), w))
+    # A word list ranks by use alone: shorter is not commoner.
+    if listed:
+        ranked = sorted(tiers, key=lambda w: (tiers[w], -score(w), len(w), w))
+    else:
+        ranked = sorted(tiers, key=lambda w: (tiers[w], len(w), -score(w), w))
     kept = ranked[:max_words]
 
     # Within one key sequence: the corpus's count, then nearer the stem, then
     # a plain word before a name (phone before Rhone).
-    rows = sorted(((sequence_of(w, mapping), -counts.get(w.lower(), 0), tiers[w], w[:1].isupper(), w)
+    rows = sorted(((sequence_of(w, mapping), -score(w), tiers[w], w[:1].isupper(), w)
                    for w in kept))
     lines = ["%s\t%s\t%d" % (seq, word, -negative) for seq, negative, _tier, _name, word in rows]
     data = ("\n".join(lines) + "\n").encode("utf-8")
@@ -447,8 +525,9 @@ def build(language, dictionary, corpus, min_corpus, output, max_words=MAX_WORDS,
     blob = struct.pack(">I", len(data)) + zlib.compress(data, 9)
     pathlib.Path(output).write_bytes(blob)
     if not quiet:
-        print("%s: %d words kept of %d (%d forms expanded, %d from the corpus only), %d KiB, %.1fs" % (
-            language, len(kept), len(tiers), expanded, added, len(blob) // 1024, time.time() - started))
+        print("%s: %d words kept of %d (%d forms expanded, %d listed, %d from the corpus only), %d KiB, %.1fs" % (
+            language, len(kept), len(tiers), expanded, len(listed), added, len(blob) // 1024,
+            time.time() - started))
     return kept
 
 
@@ -464,19 +543,33 @@ def main():
                         help="times a word must occur in the corpus to be taken without the dictionary")
     parser.add_argument("--max-words", type=int, default=MAX_WORDS)
     parser.add_argument("--output")
+    parser.add_argument("--wordlist", action="append", default=[],
+                        help="a word list with use counts (AOSP combined format, .gz or not); "
+                             "with --all as LANGUAGE=PATH, repeatable")
     args = parser.parse_args()
     if args.all:
         if not args.output_dir:
             raise SystemExit("--all needs --output-dir")
-        build_all(args.all, args.output_dir, args.min_corpus, args.max_words)
+        wordlists = {}
+        for item in args.wordlist:
+            language, sep, path = item.partition("=")
+            if not sep or not path:
+                raise SystemExit("--wordlist with --all is LANGUAGE=PATH: %s" % item)
+            if not pathlib.Path(path).is_file():
+                raise SystemExit("%s: not there" % path)
+            wordlists[language] = path
+        build_all(args.all, args.output_dir, args.min_corpus, args.max_words, wordlists)
         return
+    if len(args.wordlist) > 1:
+        raise SystemExit("one --wordlist for one language")
     if not args.language or not args.output:
         raise SystemExit("need --language and --output, or --all")
-    if not args.dictionary and not args.corpus:
-        raise SystemExit("need a dictionary, a corpus, or both")
+    if not args.dictionary and not args.corpus and not args.wordlist:
+        raise SystemExit("need a dictionary, a corpus or a word list")
     if args.dictionary and not pathlib.Path(args.dictionary + ".dic").is_file():
         raise SystemExit("%s.dic: not there" % args.dictionary)
-    build(args.language, args.dictionary, args.corpus, args.min_corpus, args.output, args.max_words)
+    build(args.language, args.dictionary, args.corpus, args.min_corpus, args.output, args.max_words,
+          wordlist=args.wordlist[0] if args.wordlist else None)
 
 
 if __name__ == "__main__":
