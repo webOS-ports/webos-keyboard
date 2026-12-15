@@ -152,10 +152,11 @@ QStringList T9Dictionary::completions(const QByteArray &sequence, int limit) con
     return found;
 }
 
-void T9Predictive::begin(bool capital)
+void T9Predictive::begin(bool capital, bool allCapitals)
 {
     reset();
     m_capital = capital;
+    m_allCapitals = allCapitals;
 }
 
 void T9Predictive::press(int digit)
@@ -175,8 +176,10 @@ bool T9Predictive::backspace()
     m_current = 0;
     if (m_sequence.isEmpty()) {
         const bool capital = m_capital;
+        const bool allCapitals = m_allCapitals;
         reset();
         m_capital = capital;
+        m_allCapitals = allCapitals;
         return false;
     }
     // The word as it was before the last key: looked up again, its own
@@ -217,10 +220,13 @@ void T9Predictive::reset()
     m_exact = 0;
     m_current = 0;
     m_capital = false;
+    m_allCapitals = false;
 }
 
 QString T9Predictive::cased(const QString &word) const
 {
+    if (m_allCapitals)
+        return word.toUpper();
     if (!m_capital || word.isEmpty())
         return word;
     return word.at(0).toUpper() + word.mid(1);
@@ -261,7 +267,7 @@ void T9Predictive::lookup()
         QString spelt = before.left(m_sequence.size() - 1);
         if (!letters.isEmpty())
             spelt += letters.at(0);
-        m_word = spelt.size() == 1 ? cased(spelt) : spelt;
+        m_word = spelt.size() == 1 || m_allCapitals ? cased(spelt) : spelt;
     }
 }
 

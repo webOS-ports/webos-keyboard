@@ -187,6 +187,29 @@ private Q_SLOTS:
         QCOMPARE(typed(t9, "9", true), QStringList({ "W" }));
     }
 
+    // Caps lock: every letter, on the bar, in a fallback, and back through
+    // a backspace that empties the word.
+    void allCapitalsThroughout()
+    {
+        T9Predictive t9;
+        t9.setDictionary(&dictionary);
+        t9.setLanguage(QStringLiteral("en"));
+        t9.begin(true, true);
+        for (const char *d = "4663"; *d; ++d)
+            t9.press(*d - '0');
+        QCOMPARE(t9.word(), QStringLiteral("GOOD"));
+        QCOMPARE(t9.candidates().at(1), QStringLiteral("HOME"));
+        t9.press(9);
+        QCOMPARE(t9.word(), QStringLiteral("GOODW"));
+        t9.begin(false, true);
+        t9.press(2);
+        QVERIFY(!t9.backspace());
+        t9.press(9);
+        QCOMPARE(t9.word(), QStringLiteral("W"));
+        // A word begun without it has no capitals left over.
+        QCOMPARE(typed(t9, "4663"), QStringList({ "good" }));
+    }
+
     void backspaceTakesTheLastKeyBack()
     {
         T9Predictive t9;

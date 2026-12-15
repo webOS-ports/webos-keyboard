@@ -159,6 +159,16 @@ public:
     //! The key whose hold t9HoldTimer waits on in predictive T9, and that 0,
     //! which is space on its release, is down.
     Qt::Key t9PredictiveHoldKey;
+    //! * or # while it is down: each does one thing tapped, on its release,
+    //! and another held (t9CommandKey()). Cleared once the hold has acted,
+    //! so the release does nothing more.
+    Qt::Key t9CommandHeldKey;
+    //! Shift for a keypad with no Shift key, * held (or tapped with no word
+    //! to cycle): Once capitalises the next letter or word, Locked all of
+    //! them until * goes round to Off. Kept from one character to the next,
+    //! forgotten when the focus moves.
+    enum class T9Shift { Off, Once, Locked };
+    T9Shift t9Shift;
     //! The focused field hides what is typed in it (a password), from the
     //! last update().
     bool hiddenText;
@@ -193,6 +203,8 @@ public:
         , t9HoldTimer(nullptr)
         , t9PredictiveOff(false)
         , t9PredictiveHoldKey(Qt::Key_unknown)
+        , t9CommandHeldKey(Qt::Key_unknown)
+        , t9Shift(T9Shift::Off)
         , hiddenText(false)
     {
         applicationApiWrapper->setGeometryItem(m_geometry);
@@ -644,7 +656,9 @@ public:
     {
         if (t9Timer)
             t9Timer->stop();
-        if (t9HoldTimer)
+        // Not while * or # is down: the character being cycled can end
+        // under it (its window closing), and the key's hold must still come.
+        if (t9HoldTimer && t9CommandHeldKey == Qt::Key_unknown)
             t9HoldTimer->stop();
         t9.end();
         t9Predictive.reset();

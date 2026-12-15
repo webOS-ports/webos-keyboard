@@ -636,6 +636,10 @@ bool InputMethod::t9HandleKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRe
         return false;
     }
 
+    // * and # are the same in both kinds of T9.
+    if (t9CommandKey(keyType, keyCode, autoRepeat))
+        return true;
+
     // Predictive T9 has the keypad first where it types; what it leaves to
     // multi-tap (1's punctuation, or every key with it off) goes on below.
     {
@@ -696,13 +700,10 @@ bool InputMethod::t9HandleKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRe
         d->t9.setLanguage(d->activeLanguage);
         d->t9.setEmail(d->contentType == EmailContentType);
         // A capital as a physical keyboard's letter gets one (see
-        // processKeyEvent()): a latched Shift, spent here, or the start of a
-        // sentence. Asked once, as the character begins; walking on to the
-        // next letter of the key keeps it.
-        const bool shiftLatched = d->hardwareKeyboard.shiftLatchActive();
-        capital = shiftLatched || d->editor.atAutoCapsPosition();
-        if (shiftLatched)
-            d->hardwareKeyboard.consumeShiftLatch();
+        // processKeyEvent()): a Shift, spent here unless locked, or the start
+        // of a sentence. Asked once, as the character begins; walking on to
+        // the next letter of the key keeps it.
+        capital = t9TakeCapital(d->editor.atAutoCapsPosition());
         // A word typed on the screen keys is in the preedit too: the character
         // goes on the end of it rather than in its place ("the", then 2-2, was
         // "b"), and the word goes in whole when the character is done.
@@ -743,6 +744,18 @@ bool InputMethod::t9HandleKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRe
 void InputMethod::holdT9()
 {
     Q_D(InputMethod);
+
+    // * or # held: Shift, or predictive T9 off and on. Its release then
+    // does nothing more.
+    const Qt::Key commandKey = d->t9CommandHeldKey;
+    if (commandKey != Qt::Key_unknown) {
+        d->t9CommandHeldKey = Qt::Key_unknown;
+        if (commandKey == Qt::Key_Asterisk)
+            t9CycleShift();
+        else
+            t9TogglePredictive();
+        return;
+    }
 
     // Predictive T9: the word the keys before the held one spell, if any,
     // and the digit after it, both done.
@@ -790,6 +803,158 @@ void InputMethod::holdT9()
         d->editor.commit();
         d->preeditCommitted(int((before + text).length()));
     }
+}
+
+//! \brief * and # on the keypad.
+//!
+//! A telephone keypad has no Shift and no backspace, and these two keys are
+//! all there is besides the digits, so each does one thing tapped and
+//! another held. # tapped is backspace (t9Backspace()), held it switches
+//! predictive T9 off and on (t9TogglePredictive()). * tapped offers the next
+//! word for the keys typed so far, held it is Shift (t9CycleShift()); tapped
+//! with no word to offer another for, it is Shift too. A tap acts on the
+//! release, once it is known not to be a hold; a hold acts when holdT9()
+//! fires, and its release does nothing more.
+bool InputMethod::t9CommandKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRepeat)
+{
+    Q_D(InputMethod);
+
+    if (keyCode != Qt::Key_Asterisk && keyCode != Qt::Key_NumberSign)
+        return false;
+
+    if (keyType == QEvent::KeyPress) {
+        if (!autoRepeat) {
+            d->t9CommandHeldKey = keyCode;
+            d->t9HoldTimer->start();
+        }
+        return true;
+    }
+    if (keyType != QEvent::KeyRelease || d->t9CommandHeldKey != keyCode)
+        return true;
+
+    d->t9CommandHeldKey = Qt::Key_unknown;
+    d->t9HoldTimer->stop();
+
+    if (keyCode == Qt::Key_NumberSign) {
+        t9Backspace();
+    } else if (d->t9Predictive.active() && d->t9Predictive.exactCount() > 1
+               && d->editor.text()->preedit() == d->t9Before + d->t9Predictive.word()) {
+        d->t9Predictive.next();
+        showT9Word();
+    } else {
+        t9CycleShift();
+    }
+    return true;
+}
+
+void InputMethod::t9Backspace()
+{
+    Q_D(InputMethod);
+
+    // The last key of the word being spelt, if the word is still ours.
+    if (d->t9Predictive.active()
+        && d->editor.text()->preedit() == d->t9Before + d->t9Predictive.word()) {
+        if (d->t9Predictive.backspace()) {
+            showT9Word();
+            return;
+        }
+        const QString before = d->t9Before;
+        d->resetT9();
+        if (before.isEmpty())
+            d->editor.clearPreedit();
+        else
+            d->editor.replacePreedit(before);
+        Q_EMIT d->editor.wordCandidatesChanged(WordCandidateList());
+        qCInfo(lcKeys, "t9: backspace, the word's last key");
+        return;
+    }
+
+    // The letter being cycled, which is not in the text yet.
+    if (d->t9.cycling() && !d->t9Commits) {
+        const QString before = d->t9Before;
+        d->resetT9();
+        if (before.isEmpty())
+            d->editor.clearPreedit();
+        else
+            d->editor.replacePreedit(before);
+        qCInfo(lcKeys, "t9: backspace, the letter being cycled");
+        return;
+    }
+
+    // Otherwise what the on-screen backspace would take: the preedit's last
+    // character, or the one before the cursor. A letter a hidden field took
+    // as it was typed is among those.
+    d->resetT9();
+    qCInfo(lcKeys, "t9: backspace");
+    Key backspace;
+    backspace.setAction(Key::ActionBackspace);
+    d->editor.onKeyPressed(backspace);
+    d->editor.onKeyReleased(backspace);
+}
+
+void InputMethod::t9CycleShift()
+{
+    Q_D(InputMethod);
+
+    // The letter being cycled keeps the case it has; Shift is for the next.
+    finalizeT9();
+    switch (d->t9Shift) {
+    case InputMethodPrivate::T9Shift::Off:
+        d->t9Shift = InputMethodPrivate::T9Shift::Once;
+        break;
+    case InputMethodPrivate::T9Shift::Once:
+        d->t9Shift = InputMethodPrivate::T9Shift::Locked;
+        break;
+    case InputMethodPrivate::T9Shift::Locked:
+        d->t9Shift = InputMethodPrivate::T9Shift::Off;
+        break;
+    }
+    qCInfo(lcKeys, "t9: shift %s",
+           d->t9Shift == InputMethodPrivate::T9Shift::Once ? "for the next letter"
+           : d->t9Shift == InputMethodPrivate::T9Shift::Locked ? "locked" : "off");
+}
+
+void InputMethod::t9TogglePredictive()
+{
+    Q_D(InputMethod);
+
+    const bool wasOff = d->t9PredictiveOff;
+    d->t9PredictiveOff = false;
+    const bool possible = t9PredictiveWanted();
+    d->t9PredictiveOff = wasOff;
+    if (!possible) {
+        qCInfo(lcKeys, "t9: no predictive T9 in this field");
+        return;
+    }
+
+    if (d->t9Predictive.active()) {
+        const int length = int(d->editor.text()->preedit().length());
+        d->resetT9();
+        d->editor.commit();
+        d->preeditCommitted(length);
+    }
+    finalizeT9();
+    d->t9PredictiveOff = !d->t9PredictiveOff;
+    qCInfo(lcKeys, "t9: predictive %s", d->t9PredictiveOff ? "off" : "on");
+}
+
+bool InputMethod::t9TakeCapital(bool atSentenceStart, bool *allCapitals)
+{
+    Q_D(InputMethod);
+
+    bool capital = atSentenceStart;
+    // A physical keyboard's Shift, on a phone that has both.
+    if (d->hardwareKeyboard.shiftLatchActive()) {
+        d->hardwareKeyboard.consumeShiftLatch();
+        capital = true;
+    }
+    if (allCapitals)
+        *allCapitals = d->t9Shift == InputMethodPrivate::T9Shift::Locked;
+    if (d->t9Shift != InputMethodPrivate::T9Shift::Off)
+        capital = true;
+    if (d->t9Shift == InputMethodPrivate::T9Shift::Once)
+        d->t9Shift = InputMethodPrivate::T9Shift::Off;
+    return capital;
 }
 
 bool InputMethod::t9PredictiveWanted()
@@ -847,38 +1012,15 @@ void InputMethod::showT9Word()
 //! 2-9 spell the word, shown in the preedit as the most used word those
 //! keys type, the others on the bar. 0 puts it in with a space after it, on
 //! the release, so that holding 0 can be the digit instead. 1 puts it in as
-//! it is and leaves the key to multi-tap, whose 1 is punctuation. * offers
-//! the next word for the same keys, # turns predictive T9 off and on again,
-//! and backspace takes the last key back. Any other key puts the word in as
-//! it is. Holding a key types its digit after the word the keys before it
-//! spell (holdT9()).
+//! it is and leaves the key to multi-tap, whose 1 is punctuation. A
+//! keyboard's backspace takes the last key back (on the keypad that is #,
+//! see t9CommandKey()). Any other key puts the word in as it is. Holding a
+//! key types its digit after the word the keys before it spell (holdT9()).
 int InputMethod::t9PredictiveKey(QEvent::Type keyType, Qt::Key keyCode)
 {
     Q_D(InputMethod);
 
     const bool press = keyType == QEvent::KeyPress;
-
-    // # turns it off, and on again, where it could type at all.
-    if (keyCode == Qt::Key_NumberSign) {
-        const bool wasOff = d->t9PredictiveOff;
-        d->t9PredictiveOff = false;
-        const bool possible = t9PredictiveWanted();
-        d->t9PredictiveOff = wasOff;
-        if (!possible)
-            return -1;
-        if (press) {
-            if (d->t9Predictive.active()) {
-                const int length = int(d->editor.text()->preedit().length());
-                d->resetT9();
-                d->editor.commit();
-                d->preeditCommitted(length);
-            }
-            finalizeT9();
-            d->t9PredictiveOff = !d->t9PredictiveOff;
-            qCInfo(lcKeys, "t9: predictive %s", d->t9PredictiveOff ? "off" : "on");
-        }
-        return 1;
-    }
 
     if (!t9PredictiveWanted())
         return -1;
@@ -920,8 +1062,6 @@ int InputMethod::t9PredictiveKey(QEvent::Type keyType, Qt::Key keyCode)
             d->t9PredictiveHoldKey = Qt::Key_unknown;
             return 1;
         }
-        if (keyCode == Qt::Key_Asterisk && d->t9Predictive.active())
-            return 1;
         if (keyCode == Qt::Key_Backspace && d->t9Predictive.active())
             return 1;
         return -1;
@@ -933,11 +1073,10 @@ int InputMethod::t9PredictiveKey(QEvent::Type keyType, Qt::Key keyCode)
         if (!d->t9Predictive.active()) {
             // A word typed on the screen keys stays in front, as in multi-tap.
             d->t9Before = d->editor.text()->preedit();
-            const bool shiftLatched = d->hardwareKeyboard.shiftLatchActive();
-            const bool capital = shiftLatched || (d->t9Before.isEmpty() && d->editor.atAutoCapsPosition());
-            if (shiftLatched)
-                d->hardwareKeyboard.consumeShiftLatch();
-            d->t9Predictive.begin(capital);
+            bool allCapitals = false;
+            const bool capital = t9TakeCapital(d->t9Before.isEmpty() && d->editor.atAutoCapsPosition(),
+                                               &allCapitals);
+            d->t9Predictive.begin(capital, allCapitals);
         }
         d->t9Predictive.press(int(keyCode - Qt::Key_0));
         showT9Word();
@@ -950,14 +1089,6 @@ int InputMethod::t9PredictiveKey(QEvent::Type keyType, Qt::Key keyCode)
         finalizeT9();
         d->t9PredictiveHoldKey = Qt::Key_0;
         d->t9HoldTimer->start();
-        return 1;
-    }
-
-    if (keyCode == Qt::Key_Asterisk) {
-        if (!d->t9Predictive.active())
-            return -1;
-        d->t9Predictive.next();
-        showT9Word();
         return 1;
     }
 
@@ -1416,6 +1547,10 @@ void InputMethod::handleFocusChange(bool focusIn)
         // from field to field may say only that the new one has the focus, and
         // the next key would send that word into it.
         d->dropPreedit();
+        // The keypad's Shift was for the field left behind, as is a * or #
+        // whose release that field will never see.
+        d->t9Shift = InputMethodPrivate::T9Shift::Off;
+        d->t9CommandHeldKey = Qt::Key_unknown;
         d->periodHold.reset();
         d->pre.endDictation(false);
         d->panel.setFocused(true);

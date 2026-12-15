@@ -82,8 +82,8 @@ public:
     void setLanguage(const QString &language) { m_language = language; }
 
     //! Starts a word. capital: it begins with a capital (Shift, the start of
-    //! a sentence).
-    void begin(bool capital);
+    //! a sentence); allCapitals: every letter is one (caps lock).
+    void begin(bool capital, bool allCapitals = false);
     //! A key 2-9 of the word.
     void press(int digit);
     //! Takes the last key back. False when that leaves no word.
@@ -114,6 +114,7 @@ private:
     QString m_language;
     QByteArray m_sequence;
     bool m_capital = false;
+    bool m_allCapitals = false;
     QString m_word;
     QStringList m_candidates;
     int m_exact = 0;

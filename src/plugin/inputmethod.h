@@ -161,6 +161,19 @@ public:
     //! Predictive T9's part of t9HandleKey: 1 the key is taken, 0 it goes to
     //! the application, -1 multi-tap is to have it.
     int t9PredictiveKey(QEvent::Type keyType, Qt::Key keyCode);
+    //! * and # on the keypad, in both kinds of T9; see the implementation.
+    //! True when keyCode is one of them, which it then always takes.
+    bool t9CommandKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRepeat);
+    //! # tapped: takes back the last key of a predictive word, or the letter
+    //! being cycled, or else the character before the cursor.
+    void t9Backspace();
+    //! * held: Shift, round from off to the next capital, to caps lock, to off.
+    void t9CycleShift();
+    //! # held: predictive T9 off, or on again where the field allows it.
+    void t9TogglePredictive();
+    //! Whether the next letter or word begins with a capital, spending a
+    //! Shift that was for one only; allCapitals: caps lock is on.
+    bool t9TakeCapital(bool atSentenceStart, bool *allCapitals = nullptr);
     //! Puts predictive T9's word in the preedit and its words on the bar.
     void showT9Word();
     //! Whether predictive T9 types in the focused field, loading the
