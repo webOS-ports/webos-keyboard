@@ -110,14 +110,14 @@ private Q_SLOTS:
         QVERIFY(T9Multitap::layoutCharacters(language, -1).isEmpty());
     }
 
-    // An address: 0 and 1 keep what an address can hold, @ and _ first. The
-    // letters are as they are anywhere else.
+    // An address: 0 and 1 keep what an address can hold, @ and _ first on
+    // both. The letters are as they are anywhere else.
     void email_data()
     {
         QTest::addColumn<int>("key");
         QTest::addColumn<QString>("cycle");
         QTest::newRow("0") << int(Qt::Key_0) << "@_ #%{}|^/=*+0";
-        QTest::newRow("1") << int(Qt::Key_1) << ".-&~`'!?1";
+        QTest::newRow("1") << int(Qt::Key_1) << "@_.-&~`'!?1";
         QTest::newRow("2") << int(Qt::Key_2) << "abc2";
     }
 

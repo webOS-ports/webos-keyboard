@@ -88,6 +88,10 @@ QString T9Multitap::cycleFor(Qt::Key key, const QString &language, bool email)
     QString characters = layoutCharacters(baseLanguage(language), digit);
     if (characters.isEmpty())
         characters = layoutCharacters(QStringLiteral("en"), digit);
+    // 1 has them too, first: where most phones put @, and where the
+    // mindphone's owner went looking for it.
+    if (email && digit == 1)
+        characters = QStringLiteral("@_") + characters;
     if (email && digit <= 1)
         characters = forEmail(characters);
     return characters + QChar(QLatin1Char(char('0' + digit)));
