@@ -60,6 +60,25 @@ QString forEmail(const QString &characters)
 
 } // namespace
 
+Qt::Key T9Multitap::keypadKey(Qt::Key key, quint32 nativeScanCode)
+{
+    // linux/input-event-codes.h, and XKB's offset of 8.
+    const quint32 xkbOffset = 8;
+    const quint32 keySwitchVideoMode = 227; // MediaTek's keypad star
+    const quint32 keyNumericStar = 522;
+    const quint32 keyNumericPound = 523;
+
+    switch (nativeScanCode) {
+    case keySwitchVideoMode + xkbOffset:
+    case keyNumericStar + xkbOffset:
+        return Qt::Key_Asterisk;
+    case keyNumericPound + xkbOffset:
+        return Qt::Key_NumberSign;
+    default:
+        return key;
+    }
+}
+
 QString T9Multitap::cycleFor(Qt::Key key, const QString &language, bool email)
 {
     const int digit = digitOf(key);

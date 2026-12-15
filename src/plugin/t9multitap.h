@@ -68,6 +68,14 @@ public:
     //! is not 0-9. Generated: t9layouts_generated.cpp.
     static QString layoutCharacters(const QString &language, int digit);
 
+    //! A telephone keypad's star and pound as Qt::Key_Asterisk and
+    //! Qt::Key_NumberSign, from the X keycode (evdev + 8) the key arrives
+    //! with; any other key as it came. The compositor's keymap lets them
+    //! through, but a Wayland client is sent the keycode and looks it up in
+    //! XKB, which names these XF86Display (MediaTek's star is
+    //! KEY_SWITCHVIDEOMODE) and XF86NumericPound - Qt keys nothing knows.
+    static Qt::Key keypadKey(Qt::Key key, quint32 nativeScanCode);
+
     //! The characters a key cycles through, ending with the digit itself.
     //! Empty for a key that is not on the keypad.
     //!

@@ -290,6 +290,18 @@ private Q_SLOTS:
         QCOMPARE(predictionWanted(asked, askedValid, hidden, freeText), wanted);
     }
 
+    // What the mindphone's keypad sends, star and pound by their X
+    // keycodes; everything else left as it came.
+    void keypadStarAndPound()
+    {
+        QCOMPARE(T9Multitap::keypadKey(Qt::Key(0x1008ff59), 235), Qt::Key_Asterisk);
+        QCOMPARE(T9Multitap::keypadKey(Qt::Key(0x1008120b), 531), Qt::Key_NumberSign);
+        QCOMPARE(T9Multitap::keypadKey(Qt::Key_unknown, 530), Qt::Key_Asterisk);
+        QCOMPARE(T9Multitap::keypadKey(Qt::Key_2, 11), Qt::Key_2);
+        QCOMPARE(T9Multitap::keypadKey(Qt::Key_Asterisk, 0), Qt::Key_Asterisk);
+        QCOMPARE(T9Multitap::keypadKey(Qt::Key_A, 227), Qt::Key_A); // evdev 227 without the offset
+    }
+
     void multitap_data()
     {
         QTest::addColumn<bool>("letters");

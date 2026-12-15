@@ -1173,6 +1173,11 @@ void InputMethod::processKeyEvent(QEvent::Type keyType, Qt::Key keyCode,
         return;
     }
 
+    // A telephone keypad's star and pound reach us under XKB's names for
+    // their keycodes; T9 knows them as * and #.
+    if (d->hardwareKeyboard.hasTelephoneKeypad())
+        keyCode = T9Multitap::keypadKey(keyCode, nativeScanCode);
+
     // Set on the release of a letter auto-caps capitalised; see autocapUndoLetter.
     QString autocapLetter;
     Key key;
