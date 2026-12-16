@@ -13,6 +13,7 @@ SUBDIRS = \
     ut_prekeyboard \
     ut_symbolpage \
     ut_t9multitap \
+    ut_t9predictive \
     ut_wordengine \
 
 # Dictation listens through PulseAudio; without its headers it isn't built.

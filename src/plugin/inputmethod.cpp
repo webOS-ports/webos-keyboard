@@ -39,9 +39,12 @@
 #include "models/text.h"
 #include "models/keyarea.h"
 #include "models/wordribbon.h"
+#include "models/wordcandidate.h"
 #include "models/layout.h"
 #include "keyboardlogging.h"
 
+#include <QElapsedTimer>
+#include <QRegularExpression>
 #include <QTimer>
 #include <algorithm>
 
@@ -170,6 +173,13 @@ InputMethod::InputMethod(MAbstractInputMethodHost *host)
     d->t9Timer->setSingleShot(true);
     d->t9Timer->setInterval(1500); // multi-tap commit window: academic (MacKenzie) 1.5s; Android uses 2s
     connect(d->t9Timer, SIGNAL(timeout()), this, SLOT(finalizeT9()));
+    // How long a keypad key is held before it types its digit. A choice, not
+    // a measurement: well past a tap, which was down for 98-122ms where it
+    // was timed (3ac01e51), and short enough not to feel like waiting.
+    d->t9HoldTimer = new QTimer(this);
+    d->t9HoldTimer->setSingleShot(true);
+    d->t9HoldTimer->setInterval(500);
+    connect(d->t9HoldTimer, SIGNAL(timeout()), this, SLOT(holdT9()));
 
     // The keyboard the profile matched names its own layout, and the framework
     // reports it onward as PalmSystem.deviceInfo.keyboardType. Connected rather
@@ -574,6 +584,8 @@ void InputMethod::reset()
 {
     Q_D(InputMethod);
 
+    if (!d->editor.text()->preedit().isEmpty())
+        qCInfo(lcKeys, "preedit dropped: the application reset the input method");
     d->dropPreedit();
     d->autocapUndoLetter.clear();
 }
@@ -624,6 +636,18 @@ bool InputMethod::t9HandleKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRe
         return false;
     }
 
+    // * and # are the same in both kinds of T9.
+    if (t9CommandKey(keyType, keyCode, autoRepeat))
+        return true;
+
+    // Predictive T9 has the keypad first where it types; what it leaves to
+    // multi-tap (1's punctuation, or every key with it off) goes on below.
+    {
+        const int predictive = t9PredictiveKey(keyType, keyCode);
+        if (predictive >= 0)
+            return predictive == 1;
+    }
+
     // Backspace while a character is being cycled cancels it outright rather
     // than committing then deleting. One that was committed as it was typed
     // (a hidden field) is in the text already, and the backspace itself, let
@@ -655,18 +679,31 @@ bool InputMethod::t9HandleKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRe
         return false;
     }
 
-    // Act on the press; swallow the release.
-    if (keyType != QEvent::KeyPress)
+    // Act on the press; swallow the release. Let go before the hold timer
+    // fired, it was a tap.
+    if (keyType != QEvent::KeyPress) {
+        d->t9HoldTimer->stop();
         return true;
+    }
 
     // The same key within the window advances the character in place; any
     // other press fixes the one before it (if any) and starts anew. Fixed
     // before the new one is begun: committing can come straight back here as
     // update() or reset(), which end the cycle.
     const bool sameCharacter = d->t9.cycling() && d->t9.key() == keyCode && d->t9Timer->isActive();
+    bool capital = false;
     if (!sameCharacter) {
         finalizeT9();
         d->t9Commits = d->hiddenText;
+        // What is on the keys - German 2 has an ä - and, in an address field,
+        // @ first on 0.
+        d->t9.setLanguage(d->activeLanguage);
+        d->t9.setEmail(d->contentType == EmailContentType);
+        // A capital as a physical keyboard's letter gets one (see
+        // processKeyEvent()): a Shift, spent here unless locked, or the start
+        // of a sentence. Asked once, as the character begins; walking on to
+        // the next letter of the key keeps it.
+        capital = t9TakeCapital(d->editor.atAutoCapsPosition());
         // A word typed on the screen keys is in the preedit too: the character
         // goes on the end of it rather than in its place ("the", then 2-2, was
         // "b"), and the word goes in whole when the character is done.
@@ -674,7 +711,7 @@ bool InputMethod::t9HandleKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRe
         // commit come back mid-cycle and end it.
         d->t9Before = d->t9Commits ? QString() : d->editor.text()->preedit();
     }
-    const T9Multitap::Step step = d->t9.press(keyCode, sameCharacter);
+    const T9Multitap::Step step = d->t9.press(keyCode, sameCharacter, capital);
     const QString character(step.character);
     qCInfo(lcKeys, "t9: '%s' (index %d of \"%s\")%s",
             d->hiddenText ? "*" : qPrintable(character), d->t9.index(), d->hiddenText ? "*" : qPrintable(cycle),
@@ -694,7 +731,394 @@ bool InputMethod::t9HandleKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRe
         d->editor.replacePreedit(d->t9Before + character);
     }
     d->t9Timer->start();
+    d->t9HoldTimer->start();
     return true;
+}
+
+//! \brief The key of the last keypad press has been held: types its digit.
+//!
+//! The press already put up a letter, so that goes: the digit takes its
+//! place, or, when the press had walked a cycle on, follows the letter the
+//! press walked on from (2, then 2 held: "a2"). The digit is a character on
+//! its own and is done at once - the next press starts a new one.
+void InputMethod::holdT9()
+{
+    Q_D(InputMethod);
+
+    // * or # held: Shift, or predictive T9 off and on. Its release then
+    // does nothing more.
+    const Qt::Key commandKey = d->t9CommandHeldKey;
+    if (commandKey != Qt::Key_unknown) {
+        d->t9CommandHeldKey = Qt::Key_unknown;
+        if (commandKey == Qt::Key_Asterisk)
+            t9CycleShift();
+        else
+            t9TogglePredictive();
+        return;
+    }
+
+    // Predictive T9: the word the keys before the held one spell, if any,
+    // and the digit after it, both done.
+    const Qt::Key predictiveKey = d->t9PredictiveHoldKey;
+    if (predictiveKey != Qt::Key_unknown) {
+        d->t9PredictiveHoldKey = Qt::Key_unknown;
+        const QString before = d->t9Before;
+        QString word;
+        if (predictiveKey == Qt::Key_0)
+            word = d->t9Predictive.word(); // 0 is not part of the word
+        else
+            word = d->t9Predictive.hold();
+        d->resetT9();
+        const QString text = before + word + QChar(QLatin1Char(char('0' + (predictiveKey - Qt::Key_0))));
+        qCInfo(lcKeys, "t9: held, '%s'", qPrintable(text));
+        d->editor.replacePreedit(text);
+        d->editor.commit();
+        d->preeditCommitted(int(text.length()));
+        return;
+    }
+
+    if (!d->t9.cycling())
+        return;
+
+    const bool committed = d->t9Commits;
+    const QString before = d->t9Before;
+    const T9Multitap::Hold held = d->t9.hold();
+    if (held.digit.isNull())
+        return;
+    // Cleared before the editor is touched, as in finalizeT9(): committing
+    // can come straight back here as update() or reset().
+    d->resetT9();
+
+    QString text;
+    if (!held.previous.isNull())
+        text += held.previous;
+    text += held.digit;
+    qCInfo(lcKeys, "t9: held, '%s'", d->hiddenText ? "*" : qPrintable(text));
+
+    if (committed) {
+        // The letter on screen is the last character committed: replace it.
+        inputMethodHost()->sendCommitString(text, -1, 1);
+    } else {
+        d->editor.replacePreedit(before + text);
+        d->editor.commit();
+        d->preeditCommitted(int((before + text).length()));
+    }
+}
+
+//! \brief * and # on the keypad.
+//!
+//! A telephone keypad has no Shift and no backspace, and these two keys are
+//! all there is besides the digits, so each does one thing tapped and
+//! another held. # tapped is backspace (t9Backspace()), held it switches
+//! predictive T9 off and on (t9TogglePredictive()). * tapped offers the next
+//! word for the keys typed so far, held it is Shift (t9CycleShift()); tapped
+//! with no word to offer another for, it is Shift too. A tap acts on the
+//! release, once it is known not to be a hold; a hold acts when holdT9()
+//! fires, and its release does nothing more.
+bool InputMethod::t9CommandKey(QEvent::Type keyType, Qt::Key keyCode, bool autoRepeat)
+{
+    Q_D(InputMethod);
+
+    if (keyCode != Qt::Key_Asterisk && keyCode != Qt::Key_NumberSign)
+        return false;
+
+    if (keyType == QEvent::KeyPress) {
+        if (!autoRepeat) {
+            d->t9CommandHeldKey = keyCode;
+            d->t9HoldTimer->start();
+        }
+        return true;
+    }
+    if (keyType != QEvent::KeyRelease || d->t9CommandHeldKey != keyCode)
+        return true;
+
+    d->t9CommandHeldKey = Qt::Key_unknown;
+    d->t9HoldTimer->stop();
+
+    if (keyCode == Qt::Key_NumberSign) {
+        t9Backspace();
+    } else if (d->t9Predictive.active() && d->t9Predictive.exactCount() > 1
+               && d->editor.text()->preedit() == d->t9Before + d->t9Predictive.word()) {
+        d->t9Predictive.next();
+        showT9Word();
+    } else {
+        t9CycleShift();
+    }
+    return true;
+}
+
+void InputMethod::t9Backspace()
+{
+    Q_D(InputMethod);
+
+    // The last key of the word being spelt, if the word is still ours.
+    if (d->t9Predictive.active()
+        && d->editor.text()->preedit() == d->t9Before + d->t9Predictive.word()) {
+        if (d->t9Predictive.backspace()) {
+            showT9Word();
+            return;
+        }
+        const QString before = d->t9Before;
+        d->resetT9();
+        if (before.isEmpty())
+            d->editor.clearPreedit();
+        else
+            d->editor.replacePreedit(before);
+        Q_EMIT d->editor.wordCandidatesChanged(WordCandidateList());
+        qCInfo(lcKeys, "t9: backspace, the word's last key");
+        return;
+    }
+
+    // The letter being cycled, which is not in the text yet.
+    if (d->t9.cycling() && !d->t9Commits) {
+        const QString before = d->t9Before;
+        d->resetT9();
+        if (before.isEmpty())
+            d->editor.clearPreedit();
+        else
+            d->editor.replacePreedit(before);
+        qCInfo(lcKeys, "t9: backspace, the letter being cycled");
+        return;
+    }
+
+    // Otherwise what the on-screen backspace would take: the preedit's last
+    // character, or the one before the cursor. A letter a hidden field took
+    // as it was typed is among those.
+    d->resetT9();
+    qCInfo(lcKeys, "t9: backspace");
+    Key backspace;
+    backspace.setAction(Key::ActionBackspace);
+    d->editor.onKeyPressed(backspace);
+    d->editor.onKeyReleased(backspace);
+}
+
+void InputMethod::t9CycleShift()
+{
+    Q_D(InputMethod);
+
+    // The letter being cycled keeps the case it has; Shift is for the next.
+    finalizeT9();
+    switch (d->t9Shift) {
+    case InputMethodPrivate::T9Shift::Off:
+        d->t9Shift = InputMethodPrivate::T9Shift::Once;
+        break;
+    case InputMethodPrivate::T9Shift::Once:
+        d->t9Shift = InputMethodPrivate::T9Shift::Locked;
+        break;
+    case InputMethodPrivate::T9Shift::Locked:
+        d->t9Shift = InputMethodPrivate::T9Shift::Off;
+        break;
+    }
+    qCInfo(lcKeys, "t9: shift %s",
+           d->t9Shift == InputMethodPrivate::T9Shift::Once ? "for the next letter"
+           : d->t9Shift == InputMethodPrivate::T9Shift::Locked ? "locked" : "off");
+}
+
+void InputMethod::t9TogglePredictive()
+{
+    Q_D(InputMethod);
+
+    const bool wasOff = d->t9PredictiveOff;
+    d->t9PredictiveOff = false;
+    const bool possible = t9PredictiveWanted();
+    d->t9PredictiveOff = wasOff;
+    if (!possible) {
+        qCInfo(lcKeys, "t9: no predictive T9 in this field");
+        return;
+    }
+
+    if (d->t9Predictive.active()) {
+        const int length = int(d->editor.text()->preedit().length());
+        d->resetT9();
+        d->editor.commit();
+        d->preeditCommitted(length);
+    }
+    finalizeT9();
+    d->t9PredictiveOff = !d->t9PredictiveOff;
+    qCInfo(lcKeys, "t9: predictive %s", d->t9PredictiveOff ? "off" : "on");
+}
+
+bool InputMethod::t9TakeCapital(bool atSentenceStart, bool *allCapitals)
+{
+    Q_D(InputMethod);
+
+    bool capital = atSentenceStart;
+    // A physical keyboard's Shift, on a phone that has both.
+    if (d->hardwareKeyboard.shiftLatchActive()) {
+        d->hardwareKeyboard.consumeShiftLatch();
+        capital = true;
+    }
+    if (allCapitals)
+        *allCapitals = d->t9Shift == InputMethodPrivate::T9Shift::Locked;
+    if (d->t9Shift != InputMethodPrivate::T9Shift::Off)
+        capital = true;
+    if (d->t9Shift == InputMethodPrivate::T9Shift::Once)
+        d->t9Shift = InputMethodPrivate::T9Shift::Off;
+    return capital;
+}
+
+bool InputMethod::t9PredictiveWanted()
+{
+    Q_D(InputMethod);
+
+    // Free text only: an address is spelt, not predicted, and a password
+    // must not end up on the candidate bar.
+    if (d->t9PredictiveOff || d->contentType != FreeTextContentType || d->hiddenText)
+        return false;
+
+    QString language = d->activeLanguage;
+    const int cut = int(language.indexOf(QRegularExpression(QStringLiteral("[_-]"))));
+    if (cut > 0)
+        language = language.left(cut);
+    language = language.toLower();
+    if (language != d->t9DictionaryLanguage) {
+        d->t9DictionaryLanguage = language;
+        const QString path = QStringLiteral(LUNEOS_KEYBOARD_DATA_DIR "/t9/%1.t9").arg(language);
+        QElapsedTimer timer;
+        timer.start();
+        const bool loaded = d->t9Dictionary.load(path);
+        qCInfo(lcKeys, "t9: word list %s: %s, %d words, %lldms", qPrintable(path),
+               loaded ? "loaded" : "none", d->t9Dictionary.size(), (long long)timer.elapsed());
+        d->t9Predictive.setDictionary(&d->t9Dictionary);
+        d->t9Predictive.setLanguage(language);
+    }
+    return !d->t9Dictionary.isEmpty();
+}
+
+void InputMethod::showT9Word()
+{
+    Q_D(InputMethod);
+
+    const QString text = d->t9Before + d->t9Predictive.word();
+    d->editor.replacePreedit(text);
+    // What the on-screen space commits: the word offered, not a correction
+    // the spell checker would make of it.
+    d->editor.text()->setPrimaryCandidate(text);
+
+    WordCandidateList candidates;
+    const QStringList words = d->t9Predictive.candidates();
+    for (const QString &word : words)
+        candidates << WordCandidate(WordCandidate::SourcePrediction, d->t9Before + word);
+    Q_EMIT d->editor.wordCandidatesChanged(candidates);
+
+    qCInfo(lcKeys, "t9: %s -> '%s' (%d words, %d longer)", d->t9Predictive.sequence().constData(),
+           qPrintable(d->t9Predictive.word()), d->t9Predictive.exactCount(),
+           int(words.size()) - d->t9Predictive.exactCount());
+}
+
+//! \brief Predictive T9's handling of a keypad key; see t9PredictiveKey's
+//! return values in inputmethod.h.
+//!
+//! 2-9 spell the word, shown in the preedit as the most used word those
+//! keys type, the others on the bar. 0 puts it in with a space after it, on
+//! the release, so that holding 0 can be the digit instead. 1 puts it in as
+//! it is and leaves the key to multi-tap, whose 1 is punctuation. A
+//! keyboard's backspace takes the last key back (on the keypad that is #,
+//! see t9CommandKey()). Any other key puts the word in as it is. Holding a
+//! key types its digit after the word the keys before it spell (holdT9()).
+int InputMethod::t9PredictiveKey(QEvent::Type keyType, Qt::Key keyCode)
+{
+    Q_D(InputMethod);
+
+    const bool press = keyType == QEvent::KeyPress;
+
+    if (!t9PredictiveWanted())
+        return -1;
+
+    // The word may have been changed behind our back: an on-screen key typed
+    // into it, a word picked off the bar, the field reset. Then it is not
+    // ours to go on with; the next key starts a new one.
+    if (d->t9Predictive.active()
+        && d->editor.text()->preedit() != d->t9Before + d->t9Predictive.word()) {
+        qCInfo(lcKeys, "t9: the word changed under us; starting anew");
+        d->t9Predictive.reset();
+        d->t9Before.clear();
+    }
+
+    const bool digit = keyCode >= Qt::Key_0 && keyCode <= Qt::Key_9;
+
+    if (!press) {
+        // 0 is space on its release, if it was not held for its digit.
+        if (keyCode == Qt::Key_0 && d->t9PredictiveHoldKey == Qt::Key_0) {
+            d->t9HoldTimer->stop();
+            d->t9PredictiveHoldKey = Qt::Key_unknown;
+            if (d->t9Predictive.active()) {
+                const QString text = d->t9Before + d->t9Predictive.word();
+                d->resetT9();
+                qCInfo(lcKeys, "t9: '%s' and a space", qPrintable(text));
+                // The word as chosen: the language's appendix (a space) after it.
+                d->editor.replaceAndCommitPreedit(text);
+                d->preeditCommitted(-1);
+            } else {
+                Key space;
+                space.setAction(Key::ActionSpace);
+                d->editor.onKeyPressed(space);
+                d->editor.onKeyReleased(space);
+            }
+            return 1;
+        }
+        if (digit && keyCode != Qt::Key_1) {
+            d->t9HoldTimer->stop();
+            d->t9PredictiveHoldKey = Qt::Key_unknown;
+            return 1;
+        }
+        if (keyCode == Qt::Key_Backspace && d->t9Predictive.active())
+            return 1;
+        return -1;
+    }
+
+    if (keyCode >= Qt::Key_2 && keyCode <= Qt::Key_9) {
+        // A punctuation mark being cycled on 1 is done.
+        finalizeT9();
+        if (!d->t9Predictive.active()) {
+            // A word typed on the screen keys stays in front, as in multi-tap.
+            d->t9Before = d->editor.text()->preedit();
+            bool allCapitals = false;
+            const bool capital = t9TakeCapital(d->t9Before.isEmpty() && d->editor.atAutoCapsPosition(),
+                                               &allCapitals);
+            d->t9Predictive.begin(capital, allCapitals);
+        }
+        d->t9Predictive.press(int(keyCode - Qt::Key_0));
+        showT9Word();
+        d->t9PredictiveHoldKey = keyCode;
+        d->t9HoldTimer->start();
+        return 1;
+    }
+
+    if (keyCode == Qt::Key_0) {
+        finalizeT9();
+        d->t9PredictiveHoldKey = Qt::Key_0;
+        d->t9HoldTimer->start();
+        return 1;
+    }
+
+    if (keyCode == Qt::Key_Backspace) {
+        if (!d->t9Predictive.active())
+            return -1;
+        if (d->t9Predictive.backspace()) {
+            showT9Word();
+        } else {
+            const QString before = d->t9Before;
+            d->resetT9();
+            if (before.isEmpty())
+                d->editor.clearPreedit();
+            else
+                d->editor.replacePreedit(before);
+        }
+        return 1;
+    }
+
+    // 1, or a key off the keypad: the word goes in as it is, and the key
+    // goes on - to multi-tap's punctuation, or to the application.
+    d->t9PredictiveHoldKey = Qt::Key_unknown;
+    if (d->t9Predictive.active()) {
+        const QString text = d->t9Before + d->t9Predictive.word();
+        qCInfo(lcKeys, "t9: '%s' as it is", qPrintable(text));
+        d->resetT9();
+        d->editor.commit();
+        d->preeditCommitted(int(text.length()));
+    }
+    return -1;
 }
 
 //! \brief Commits the character currently being cycled, if any.
@@ -748,6 +1172,11 @@ void InputMethod::processKeyEvent(QEvent::Type keyType, Qt::Key keyCode,
                d->hiddenText ? 0 : int(keyCode), d->hiddenText ? 0u : unsigned(nativeScanCode));
         return;
     }
+
+    // A telephone keypad's star and pound reach us under XKB's names for
+    // their keycodes; T9 knows them as * and #.
+    if (d->hardwareKeyboard.hasTelephoneKeypad())
+        keyCode = T9Multitap::keypadKey(keyCode, nativeScanCode);
 
     // Set on the release of a letter auto-caps capitalised; see autocapUndoLetter.
     QString autocapLetter;
@@ -1123,6 +1552,10 @@ void InputMethod::handleFocusChange(bool focusIn)
         // from field to field may say only that the new one has the focus, and
         // the next key would send that word into it.
         d->dropPreedit();
+        // The keypad's Shift was for the field left behind, as is a * or #
+        // whose release that field will never see.
+        d->t9Shift = InputMethodPrivate::T9Shift::Off;
+        d->t9CommandHeldKey = Qt::Key_unknown;
         d->periodHold.reset();
         d->pre.endDictation(false);
         d->panel.setFocused(true);
@@ -1539,11 +1972,22 @@ void InputMethod::update()
         // typed here into wherever the cursor went.
         const int preeditLength = d->editor.text()->preedit().length();
 
+        // Text the keypad committed in front of the preedit widens that span
+        // until the application's cursor is seen past it (preeditCommitted()).
+        const int committed = d->preeditCommittedLength;
+
         if (preeditLength < 1 || d->preeditCursorAnchor < 0) {
             d->preeditCursorAnchor = position;
+            d->preeditCommittedLength = 0;
         } else if (position < d->preeditCursorAnchor
-                   || position > d->preeditCursorAnchor + preeditLength) {
+                   || position > d->preeditCursorAnchor + committed + preeditLength) {
+            qCInfo(lcKeys, "preedit dropped: cursor %d outside [%d, %d]",
+                   position, d->preeditCursorAnchor,
+                   d->preeditCursorAnchor + committed + preeditLength);
             d->dropPreedit();
+        } else if (committed > 0 && position >= d->preeditCursorAnchor + committed) {
+            d->preeditCursorAnchor += committed;
+            d->preeditCommittedLength = 0;
         }
 
         d->editor.text()->setSurrounding(text);

@@ -9,6 +9,7 @@
 #include "keyboardsettings.h"
 #include "panelstate.h"
 #include "t9multitap.h"
+#include "t9predictive.h"
 
 #include "logic/layoutupdater.h"
 #include "logic/eventhandler.h"
@@ -121,6 +122,9 @@ public:
     //! Where the application's cursor sat when the preedit we are holding
     //! started, or -1 when we are not tracking one. See InputMethod::update().
     int preeditCursorAnchor;
+    //! Characters the keypad committed in front of the preedit that the
+    //! application has not yet shown it took; see preeditCommitted().
+    int preeditCommittedLength;
     //! The last word the space key autocorrected: what was typed, what replaced it,
     //! and the end of the text before it. A tap on that word offers the typed one
     //! back, as legacy's spelling widget did for a word it had replaced.
@@ -141,6 +145,30 @@ public:
     //! being cycled was begun: the character goes on the end of it.
     QString t9Before;
     QTimer *t9Timer;
+    //! Runs while the key of the last keypad press is down; firing, the key
+    //! has been held and types its digit (holdT9()). Stopped by the release.
+    QTimer *t9HoldTimer;
+    //! Predictive T9: one press per letter, the word they spell offered
+    //! (see T9Predictive). On in free text where the language has a word
+    //! list; # turns it off and on. t9Dictionary is the active language's
+    //! list, loaded when first wanted; t9DictionaryLanguage says whose.
+    T9Predictive t9Predictive;
+    T9Dictionary t9Dictionary;
+    QString t9DictionaryLanguage;
+    bool t9PredictiveOff;
+    //! The key whose hold t9HoldTimer waits on in predictive T9, and that 0,
+    //! which is space on its release, is down.
+    Qt::Key t9PredictiveHoldKey;
+    //! * or # while it is down: each does one thing tapped, on its release,
+    //! and another held (t9CommandKey()). Cleared once the hold has acted,
+    //! so the release does nothing more.
+    Qt::Key t9CommandHeldKey;
+    //! Shift for a keypad with no Shift key, * held (or tapped with no word
+    //! to cycle): Once capitalises the next letter or word, Locked all of
+    //! them until * goes round to Off. Kept from one character to the next,
+    //! forgotten when the focus moves.
+    enum class T9Shift { Off, Once, Locked };
+    T9Shift t9Shift;
     //! The focused field hides what is typed in it (a password), from the
     //! last update().
     bool hiddenText;
@@ -168,9 +196,15 @@ public:
         , hardwareKeyboard()
         , wordRibbon(new WordRibbon)
         , preeditCursorAnchor(-1)
+        , preeditCommittedLength(0)
         , t9()
         , t9Commits(false)
         , t9Timer(nullptr)
+        , t9HoldTimer(nullptr)
+        , t9PredictiveOff(false)
+        , t9PredictiveHoldKey(Qt::Key_unknown)
+        , t9CommandHeldKey(Qt::Key_unknown)
+        , t9Shift(T9Shift::Off)
         , hiddenText(false)
     {
         applicationApiWrapper->setGeometryItem(m_geometry);
@@ -587,6 +621,7 @@ public:
     {
         editor.resetPreedit();
         preeditCursorAnchor = -1;
+        preeditCommittedLength = 0;
         // The character T9 was cycling lived in that preedit. Forget it too,
         // or the next tap of the same key would resume the cycle and put the
         // *next* letter wherever the cursor has since gone. Deliberately does
@@ -595,13 +630,39 @@ public:
         resetT9();
     }
 
+    //! The preedit, or length characters of it, went into the text, and what
+    //! is typed next starts that much further on. A preedit begun in the same
+    //! keypress - the comma after a word T9 put in - would otherwise be
+    //! measured against where the committed word began, and the application
+    //! putting the cursor after the word would read as the cursor leaving the
+    //! preedit, which update() drops. Until the application shows the cursor
+    //! past the committed text, a position from before the commit is still
+    //! ours: the mindphone's memo field answers late, with the cursor where
+    //! the word began. length < 0: not known (a commit that adds the
+    //! language's appendix), so the next update() anchors afresh.
+    void preeditCommitted(int length)
+    {
+        if (length < 0) {
+            preeditCursorAnchor = -1;
+            preeditCommittedLength = 0;
+        } else if (preeditCursorAnchor >= 0) {
+            preeditCommittedLength += length;
+        }
+    }
+
     //! Abandons any half-cycled T9 character. Touches no editor state, so it
     //! is safe to call from inside an editor operation.
     void resetT9()
     {
         if (t9Timer)
             t9Timer->stop();
+        // Not while * or # is down: the character being cycled can end
+        // under it (its window closing), and the key's hold must still come.
+        if (t9HoldTimer && t9CommandHeldKey == Qt::Key_unknown)
+            t9HoldTimer->stop();
         t9.end();
+        t9Predictive.reset();
+        t9PredictiveHoldKey = Qt::Key_unknown;
         t9Commits = false;
         t9Before.clear();
     }

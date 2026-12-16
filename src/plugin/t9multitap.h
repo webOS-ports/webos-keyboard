@@ -34,6 +34,12 @@ namespace MaliitKeyboard {
  * straight away in a field that hides what is typed. This holds only the
  * cycle, so that its rules can be driven by a unit test without a Maliit
  * plugin behind it.
+ *
+ * What is on each key depends on the language: German 2 is a, b, c, ä, then
+ * 2; Russian 2 is а, б, в, г. The letters, the punctuation on 1 and the
+ * symbols on 0 are Traditional T9's (see tools/gen_t9_layouts.py). A key ends
+ * its cycle with the digit printed on it, and holding a key types that digit
+ * straight away.
  */
 class T9Multitap
 {
@@ -46,13 +52,55 @@ public:
         bool replacesPrevious = false;
     };
 
+    //! What holding the key gives: its digit, as a character of its own.
+    //! The character the press put up is taken back first. If that press
+    //! continued a cycle, previous is the character it replaced, which goes
+    //! back in front of the digit (2, then 2 held: "a2"); if the press began
+    //! a character, previous is null and the digit takes its place. A null
+    //! digit: nothing is being cycled, nothing to do.
+    struct Hold {
+        QChar previous;
+        QChar digit;
+    };
+
+    //! The characters on a key in a language, from Traditional T9, without
+    //! the digit. Empty for a language with no table, and for a digit that
+    //! is not 0-9. Generated: t9layouts_generated.cpp.
+    static QString layoutCharacters(const QString &language, int digit);
+
+    //! A telephone keypad's star and pound as Qt::Key_Asterisk and
+    //! Qt::Key_NumberSign, from the X keycode (evdev + 8) the key arrives
+    //! with; any other key as it came. The compositor's keymap lets them
+    //! through, but a Wayland client is sent the keycode and looks it up in
+    //! XKB, which names these XF86Display (MediaTek's star is
+    //! KEY_SWITCHVIDEOMODE) and XF86NumericPound - Qt keys nothing knows.
+    static Qt::Key keypadKey(Qt::Key key, quint32 nativeScanCode);
+
     //! The characters a key cycles through, ending with the digit itself.
     //! Empty for a key that is not on the keypad.
-    static QString cycleFor(Qt::Key key);
+    //!
+    //! language: a plugin's language code ("de"; "pt_BR" is read as "pt").
+    //! One with no table of its own, or none, gets English's.
+    //!
+    //! email: in an email address field, 0 and 1 keep only what an address
+    //! can hold, with @ and _ first - Traditional T9's Characters.Email and
+    //! orderByList(). An address has no use for the space 0 starts with.
+    static QString cycleFor(Qt::Key key, const QString &language = QString(), bool email = false);
+
+    //! The language and field the next character is typed in. Taken when a
+    //! character begins; a character being cycled keeps its own.
+    void setLanguage(const QString &language) { m_language = language; }
+    void setEmail(bool email) { m_email = email; }
 
     //! A press of a key. sameCharacter: it continues the character being
     //! cycled (the same key, within the window) rather than starting one.
-    Step press(Qt::Key key, bool sameCharacter);
+    //! capital: a character this press begins is a capital, and stays one
+    //! for the rest of its cycle (Shift, or the start of a sentence). Ignored
+    //! when the press continues a cycle: that was settled when it began.
+    Step press(Qt::Key key, bool sameCharacter, bool capital = false);
+
+    //! The key of the last press was held: see Hold. Ends the cycle.
+    Hold hold();
 
     //! The character being cycled is done: the next press starts another.
     void end();
@@ -61,11 +109,21 @@ public:
     bool cycling() const { return m_cycling; }
     Qt::Key key() const { return m_key; }
     int index() const { return m_index; }
+    bool capital() const { return m_capital; }
 
 private:
+    QChar at(int index) const;
+
+    QString m_language;
+    bool m_email = false;
+
     bool m_cycling = false;
     Qt::Key m_key = Qt::Key_unknown;
+    QString m_cycle;
     int m_index = 0;
+    bool m_capital = false;
+    //! The last press continued the cycle rather than beginning it.
+    bool m_continued = false;
 };
 
 /*! \brief Whether a field gets word prediction.
