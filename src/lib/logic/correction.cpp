@@ -715,6 +715,8 @@ QString Correction::choose(const QString &typed, const QString &language, const 
 {
     const Dictionary &d = dictionary;
     if (typed.isEmpty() || !d.spell || !d.suggest) return typed;
+    // Joined to a number ("5pm", "mp3") it is no word to correct, as on Android.
+    if (std::any_of(typed.cbegin(), typed.cend(), [](QChar c) { return c.isDigit(); })) return typed;
     const QString family = language.left(2).toLower();
     const QString lower = typed.toLower();
 

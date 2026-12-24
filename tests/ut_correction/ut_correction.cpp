@@ -402,6 +402,8 @@ private Q_SLOTS:
         row("dint", "<s>", none, "dint");
         row("dint", "", none, "dint");
         row("hist", "i", none, "hist");
+        // With a number in it, no word.
+        row("5hi", "", { "hi" }, "5hi");
         // Words that are contractions too.
         row("ill", "think", none, "I'll");
         row("ill", "was", none, "ill");
