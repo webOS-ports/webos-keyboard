@@ -308,6 +308,8 @@ private:
      * itself; false leaves [text] to be typed as it is.
      */
     bool punctuate(const QString &text);
+    //! onText(), but for what it keeps of the text after.
+    void typeText(const QString &text);
     //! A character or a space, through the event handler, as a key of LuneOS's own.
     void key(const QString &text);
     void backspaceKey();
@@ -392,6 +394,8 @@ private:
     QString m_nextFor;
     QStringList m_bar = { QString(), QString(), QString() };
     bool m_deleting = false;
+    //! The backspace held put back what was typed for a correction: let go, it deletes nothing.
+    bool m_undone = false;
     QString m_clipDone;
 
     // Punctuation (see punctuate()).
@@ -401,6 +405,8 @@ private:
     QString m_autoTail;
     //! A space typed after a word is the last thing typed.
     bool m_spaceIsLast = false;
+    //! A digit is, by the keyboard's own reckoning: an app may be slow to show it.
+    bool m_digitIsLast = false;
     /*!
      * After a colon or semicolon that brought its space: what it was typed as
      * (" :" when it snapped from after the owner's space, ":" when not), and

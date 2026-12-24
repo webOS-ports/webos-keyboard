@@ -74,6 +74,46 @@ QHash<QString, int> fromPresage(const QString &dbFile)
     return out;
 }
 
+Pairs::~Pairs() { close(); }
+
+void Pairs::close()
+{
+    sqlite3_finalize(m_query);
+    sqlite3_close(m_db);
+    m_query = nullptr;
+    m_db = nullptr;
+    m_known.clear();
+}
+
+void Pairs::open(const QString &dbFile)
+{
+    close();
+    if (dbFile.isEmpty() || !QFileInfo::exists(dbFile)) return;
+    // In presage's tables the word before is word_1, and the word itself word.
+    if (sqlite3_open_v2(dbFile.toUtf8().constData(), &m_db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK
+        || sqlite3_prepare_v2(m_db, "SELECT word FROM _2_gram WHERE word_1 = ?1 AND count > 1 "
+                                    "ORDER BY count DESC, word LIMIT ?2", -1, &m_query, nullptr) != SQLITE_OK)
+        close();
+}
+
+QStringList Pairs::following(const QString &word)
+{
+    if (!m_query || word.isEmpty()) return QStringList();
+    const auto it = m_known.constFind(word);
+    if (it != m_known.constEnd()) return it.value();
+    QStringList out;
+    const QByteArray w = word.toUtf8();
+    sqlite3_bind_text(m_query, 1, w.constData(), int(w.size()), SQLITE_TRANSIENT);
+    sqlite3_bind_int(m_query, 2, MOST);
+    while (sqlite3_step(m_query) == SQLITE_ROW)
+        out << QString::fromUtf8(reinterpret_cast<const char *>(sqlite3_column_text(m_query, 0)));
+    sqlite3_reset(m_query);
+    // A split asks about every word it finds: enough for a long text, not for ever.
+    if (m_known.size() >= 2000) m_known.clear();
+    m_known.insert(word, out);
+    return out;
+}
+
 } // namespace WordCounts
 } // namespace Logic
 } // namespace MaliitKeyboard

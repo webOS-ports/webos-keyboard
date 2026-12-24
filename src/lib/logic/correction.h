@@ -41,7 +41,13 @@ namespace Logic {
  *    "im" -> "I'm"), and "i" -> "I": always, as the Android Pre Keyboard does.
  *    And English words hunspell lacks ("usb" -> "USB", "lol", "haha"; see
  *    extraWord()).
- * 2. A word the dictionary knows stays as it is.
+ *    Those that are also words ("ill", "its", "were") only after a word that
+ *    makes it all but certain: "I think ill" -> "I'll", but "was ill".
+ * 2. A word the dictionary knows stays as it is. Except (Android 1.4.5) a
+ *    letter on its own that is no word, which is the one-letter word on a key
+ *    beside it ("s" -> "a", "o" -> "I"; not "u", "k" or "plan b"); and a word
+ *    the counts lack where the word before calls for a common one a slip away
+ *    ("I dint" -> "I don't").
  * 3. The checker's suggestion that differs only in capitals, accents,
  *    apostrophes or a hyphen: German nouns ("haus" -> "Haus"), "ecole" ->
  *    "école", "didnt" -> "didn't", "cest" -> "c'est". Not a short word's
@@ -60,7 +66,13 @@ namespace Logic {
  *    two words run together more again unless both are small ones. The
  *    Android Pre Keyboard's (1.4.4, from LunaKeyboard): "trest" is "treat",
  *    "upfate" "update", "yu" "you". Hunspell orders its suggestions by
- *    spelling alone ("yu": "yew" before "you").
+ *    spelling alone ("yu": "yew" before "you"). Since Android 1.4.5 a word
+ *    that often follows the one before counts for more, and what the checker
+ *    doesn't think of is weighed too: a slip in a contraction ("csnt" ->
+ *    "can't"), a name's possessive ("mandys" -> "Mandy's"), a four-letter word
+ *    two keys off ("glsf" -> "glad"), and words run together with the space
+ *    hit as a letter ("theynare"), a slip in one of them, or three of them
+ *    ("idontknow" -> "I don't know").
  * 8. Without counts: two letters the wrong way round ("taht" -> "that"), or two
  *    words run together ("ofthe" -> "of the"), whichever the checker has
  *    first; else its first suggestion that isn't two words; with none,
@@ -82,11 +94,29 @@ public:
         std::function<int(const QString &word)> score;
         //! The letter rows, for which keys are next to which; empty is QWERTY.
         QStringList rows;
+        /*!
+         * The few words that most often follow [context], commonest first, lower
+         * case and as presage has them ("don" for "don't"). Unset for none.
+         */
+        std::function<QStringList(const QString &context)> following;
+        //! Whether [word] is one the owner added, never to be changed. Unset for none.
+        std::function<bool(const QString &word)> owned;
     };
 
-    //! The correction for [typed] in [language] ("en", "de_AT"); [typed] itself to keep it.
+    /*!
+     * The correction for [typed] in [language] ("en", "de_AT"); [typed] itself
+     * to keep it. [context] is what it follows, as contextOf() has it.
+     */
     static QString choose(const QString &typed, const QString &language, const Dictionary &dictionary,
-                          const QStringList &predictions);
+                          const QStringList &predictions, const QString &context = QString());
+
+    /*!
+     * What a word typed after the text [left] follows: the word before it, lower
+     * case, "<s>" at a sentence's start or "<,>" after a comma. Empty for
+     * anything else, and for no text at all, which may be a field that doesn't
+     * tell.
+     */
+    static QString contextOf(const QString &left);
 
     /*!
      * Rule 1 alone: [word] as English writes it when it is a contraction
