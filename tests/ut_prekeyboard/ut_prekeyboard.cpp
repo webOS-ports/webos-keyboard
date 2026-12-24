@@ -2030,6 +2030,37 @@ private Q_SLOTS:
         c.onBackspace(false);
         QCOMPARE(field.text, QStringLiteral("I teh"));
 
+        // The letters page's backspace, down and up: the same, a letter at a time after.
+        const auto tap = [&] { c.onBackspaceHeld(true); c.onBackspaceHeld(false, true); };
+        field.set(QStringLiteral("I teh"));
+        c.onText(QStringLiteral(" "));
+        QCOMPARE(field.text, QStringLiteral("I the "));
+        tap();
+        QCOMPARE(field.text, QStringLiteral("I teh "));
+        tap();
+        QCOMPARE(field.text, QStringLiteral("I teh"));
+
+        // An app that tells of the correction half a second late: still to be undone.
+        qint64 clock = 10000;
+        c.setClock([&] { return clock; });
+        c.update();
+        field.set(QStringLiteral("I teh"));
+        c.onText(QStringLiteral(" "));
+        clock += 2 * Pre::Controller::OWN_EDIT_MS;
+        c.update();
+        tap();
+        QCOMPARE(field.text, QStringLiteral("I teh "));
+        // But not once the owner has tapped elsewhere.
+        field.set(QStringLiteral("I teh"));
+        c.onText(QStringLiteral(" "));
+        clock += 2 * Pre::Controller::OWN_EDIT_MS;
+        field.cursor = 1;
+        c.update();
+        field.cursor = int(field.text.size());
+        c.update();
+        tap();
+        QCOMPARE(field.text, QStringLiteral("I the"));
+
         // A period, and its own space.
         field.set(QStringLiteral("I teh"));
         c.onText(QStringLiteral("."));
@@ -2148,10 +2179,32 @@ private Q_SLOTS:
         QTest::qWait(600);
         QCOMPARE(editor.backspaces, up);
 
+        // Straight after a correction: a tap puts back what was typed and
+        // deletes nothing; held on, it deletes till it comes up.
+        QString text = QStringLiteral("the ");
+        b.before = [&](int n) { return text.right(n); };
+        b.replace = [&](int before, int, const QString &t) { text = text.chopped(before) + t; };
+        c.setBridge(b);
+        c.corrected(QStringLiteral("teh"), QStringLiteral("the"));
+        c.onBackspaceHeld(true);
+        c.onBackspaceHeld(false, true);
+        QCOMPARE(text, QStringLiteral("teh "));
+        QTest::qWait(600);
+        QCOMPARE(editor.backspaces, up);
+        text = QStringLiteral("the ");
+        c.corrected(QStringLiteral("teh"), QStringLiteral("the"));
+        c.onBackspaceHeld(true);
+        QTest::qWait(700);
+        QVERIFY(editor.backspaces > up);
+        c.onBackspaceHeld(false, true);
+        const int held = editor.backspaces;
+        QTest::qWait(600);
+        QCOMPARE(editor.backspaces, held);
+
         // Two taps through onBackspace (the emoji page's backspace): two.
         c.onBackspace(false);
         c.onBackspace(false);
-        QCOMPARE(editor.backspaces, up + 2);
+        QCOMPARE(editor.backspaces, held + 2);
     }
 
     void barFollowsALanguageSwitch()

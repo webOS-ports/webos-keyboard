@@ -354,8 +354,13 @@ void Controller::update()
         if (position >= 0 && now() - m_ownEditAt > OWN_EDIT_MS) {
             m_tapped = true;
             m_digitIsLast = false;
-            m_fixTyped.clear();
-            m_fixed.clear();
+            // Unless the cursor is right behind the corrected word, with the space or period and
+            // space that ended it: then it is the correction itself, from an app slower than
+            // OWN_EDIT_MS to tell of it (a web page takes half a second).
+            if (!m_bridge.before || !m_bridge.before(int(m_fixed.size()) + 2).contains(m_fixed)) {
+                m_fixTyped.clear();
+                m_fixed.clear();
+            }
             forgetFace();
         }
     }
@@ -1025,6 +1030,8 @@ void Controller::onBackspaceHeld(bool held, bool lifted)
             m_deleting = false;
             return;
         }
+        // Straight after a correction it puts back what was typed, and only held on does it delete.
+        m_undone = undoCorrection();
         m_autoTail.clear();
         m_spaceIsLast = false;
         m_digitIsLast = false;
@@ -1038,11 +1045,12 @@ void Controller::onBackspaceHeld(bool held, bool lifted)
     m_deleting = false;
     // What the repeats deleted moved the cursor: the keyboard's doing, not a tap.
     m_ownEditAt = now();
-    if (lifted) {
+    if (lifted && !m_undone) {
         if (m_bridge.release) m_bridge.release(QString(), BACKSPACE);
     } else if (m_bridge.cancelRepeat) {
         m_bridge.cancelRepeat();
     }
+    m_undone = false;
     // The bar waited (idleWords()): now it is asked, once, about what is left.
     update();
 }

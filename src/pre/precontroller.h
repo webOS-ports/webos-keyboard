@@ -394,6 +394,8 @@ private:
     QString m_nextFor;
     QStringList m_bar = { QString(), QString(), QString() };
     bool m_deleting = false;
+    //! The backspace held put back what was typed for a correction: let go, it deletes nothing.
+    bool m_undone = false;
     QString m_clipDone;
 
     // Punctuation (see punctuate()).
