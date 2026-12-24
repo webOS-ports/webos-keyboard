@@ -838,6 +838,42 @@ private Q_SLOTS:
         tap(); QCOMPARE(view.m_shift, S::Off);
     }
 
+    // Shift cancels the orange key, once or locked (Android 1.4.5): the owner wants letters.
+    void shiftCancelsTheOrangeKey()
+    {
+        using S = Pre::KeyboardView::Shift;
+        using A = Pre::Alt;
+        Recorder rec;
+        Pre::Controller c;
+        c.setBridge(rec.bridge());
+        c.setKeyboardState(true, false, { QStringLiteral("en") }, QStringLiteral("en"));
+        Pre::KeyboardView view;
+        showKeys(view, Pre::Language::byId(QStringLiteral("en")), 1080, 1080, false, Pre::Settings::Height::Medium);
+        view.setControllerObject(&c);
+        auto tap = [&](Pre::Kind kind) {
+            for (const auto &z : view.m_zones) {
+                if (!z.slot.drawn || z.slot.key->kind != kind) continue;
+                const QPointF at = z.rect.center();
+                view.pointerDown(1, at.x(), at.y());
+                view.pointerUp(1, at.x(), at.y());
+                return;
+            }
+            QFAIL("no such key");
+        };
+        tap(Pre::Kind::Orange);
+        QCOMPARE(view.m_alt, A::Once);
+        tap(Pre::Kind::Shift);
+        QCOMPARE(view.m_alt, A::Off);
+        QCOMPARE(view.m_shift, S::Once);
+        // The next tap is a first one, not the second of a double tap.
+        tap(Pre::Kind::Orange);
+        QCOMPARE(view.m_alt, A::Once);
+        tap(Pre::Kind::Orange);
+        QCOMPARE(view.m_alt, A::Lock);
+        tap(Pre::Kind::Shift);
+        QCOMPARE(view.m_alt, A::Off);
+    }
+
     /*
      * Light, Firmer and Strong: each a longer buzz than the one before (the
      * vibrator takes no strength), far enough apart to be felt on an on/off
@@ -1117,6 +1153,32 @@ private Q_SLOTS:
         }
         // Whatever is still being typed, as the field shows it.
         QCOMPARE(editor.committed + editor.preedit, field);
+    }
+
+    /*
+     * A period in a number gets no space, though the field is a key behind in
+     * showing the digit (Android 1.4.5; "1.4.5" came out "1.4. 5"). Once the
+     * owner has moved the cursor, the field's word is taken again.
+     */
+    void periodAfterADigitTheFieldIsSlowToShow()
+    {
+        Recorder rec;
+        Field field;
+        Pre::Bridge b = field.bridge(rec);
+        QString shown;
+        b.before = [&](int n) { return shown.right(n); };
+        b.after = [](int) { return QString(); };
+        const auto release = b.release;
+        b.release = [&](const QString &l, const QString &a) { shown = field.text; release(l, a); };
+        Pre::Controller c;
+        c.setBridge(b);
+        c.startInput();
+        for (const QChar ch : QStringLiteral("1.4.5")) c.onText(QString(ch));
+        QCOMPARE(field.text, QStringLiteral("1.4.5"));
+        c.onCursor(-1, 0, false);
+        shown = QStringLiteral("so");
+        c.onText(QStringLiteral("."));
+        QCOMPARE(field.text, QStringLiteral("1.4.5. "));
     }
 
     /*
