@@ -20,6 +20,7 @@
 #include "correction.h"
 
 #include <QHash>
+#include <QSet>
 
 #include <algorithm>
 #include <cstdlib>
@@ -75,16 +76,102 @@ const QHash<QString, QString> &extraWords()
     return table;
 }
 
-//! The Android Pre Keyboard's weights (Corrector.kt, 1.4.4), LunaKeyboard's.
+/*!
+ * Everyday words that are also a contraction typed without its apostrophe, and
+ * what they follow when they are all but certainly that: "I think ill" is
+ * "I'll", "was ill" is ill. The Android Pre Keyboard's (Corrector.AMBIGUOUS,
+ * and its contractions.txt where the contraction is ten times likelier).
+ */
+struct Ambiguous { QString contraction; QSet<QString> after; };
+const QHash<QString, Ambiguous> &ambiguous()
+{
+    static const QHash<QString, Ambiguous> table = [] {
+        const struct { const char *word, *contraction, *after; } rows[] = {
+        { "hell", "he'll",
+            "<,> <s> afraid but hope hopes if knows mary me promised said says someday sure that "
+            "think thinks time what whether" },
+        { "ill", "I'll",
+            "<,> <s> afraid and because but chance day doubt guess hope if know like long mary maybe "
+            "now or perhaps promise someday something suppose sure swear that them then think time "
+            "today tomorrow way what when where whether" },
+        { "its", "it's",
+            "<,> <s> afraid assume because believe bet but course glad guess her hope how if know "
+            "knows like maybe me much now perhaps say saying says so sometimes suppose sure that them "
+            "then think thinks though time today tom unless way what when where whether while why you" },
+        { "lets", "let's",
+            "<,> <s> but now so" },
+        { "shed", "she'd",
+            "<s> admitted him hoped if knew like me promised said say says swore that think thought "
+            "time tom us what when where whether who why wished" },
+        { "shell", "she'll",
+            "<,> <s> if me promised said says sure that think thinks tom what when" },
+        { "wed", "we'd",
+            "<,> <s> hoping if knew said that think thought what where wish" },
+        { "well", "we'll",
+            "chance guess hope hoping if maybe perhaps sure then think what where whether" },
+        { "were", "we're",
+            "afraid because believe feel glad hope if know knows like maybe now so think thinks until "
+            "whether while" },
+        };
+        QHash<QString, Ambiguous> t;
+        for (const auto &r : rows) {
+            const QStringList after = QString::fromLatin1(r.after).split(QLatin1Char(' '));
+            t.insert(QString::fromLatin1(r.word),
+                     { QString::fromLatin1(r.contraction), QSet<QString>(after.begin(), after.end()) });
+        }
+        return t;
+    }();
+    return table;
+}
+
+//! [word]'s contraction when that is what it means after [context]; empty otherwise.
+QString contractionMeant(const QString &word, const QString &context)
+{
+    if (context.isEmpty()) return QString();
+    const auto it = ambiguous().constFind(word.toLower());
+    return it != ambiguous().constEnd() && it->after.contains(context) ? it->contraction : QString();
+}
+
+/*!
+ * How common a contraction is, on Dictionary::score's scale: presage's counts
+ * have them in pieces ("don", "t"). From the Android Pre Keyboard's dictionary.
+ */
+int contractionScore(const QString &contraction)
+{
+    static const QHash<QString, int> table = {
+        { "don't", 21 }, { "can't", 21 }, { "i'm", 22 }, { "i've", 20 }, { "i'd", 20 }, { "i'll", 21 },
+        { "didn't", 19 }, { "that's", 21 }, { "it's", 22 }, { "you're", 20 }, { "won't", 18 }, { "isn't", 18 },
+        { "doesn't", 18 }, { "wasn't", 17 }, { "haven't", 17 }, { "couldn't", 17 }, { "wouldn't", 17 },
+        { "he's", 19 }, { "she's", 18 }, { "there's", 19 }, { "what's", 19 }, { "they're", 19 }, { "we're", 19 },
+        { "we'll", 18 }, { "you'll", 18 }, { "we've", 18 }, { "you've", 18 }, { "let's", 18 },
+    };
+    return table.value(contraction.toLower(), 15);
+}
+
+//! The Android Pre Keyboard's weights (Corrector.kt, 1.4.5), LunaKeyboard's.
 //! How many log2-frequency points one unit of slip cost is worth.
 constexpr float COST_WEIGHT = 8.f;
 constexpr float NEAR_KEY = 0.6f, SWAPPED = 0.6f, DOUBLED = 0.5f, MISSED = 0.9f;
 constexpr float EXTRA_NEAR = 0.9f, EXTRA_FAR = 1.15f, WRONG_VOWEL = 1.1f, WRONG_KEY = 1.3f;
 constexpr float FIRST_LETTER = 0.3f;
 //! Two words run together: the space missed, and more when they are not two small words ("up fate").
-constexpr float MISSED_SPACE = 0.6f, UNPAIRED = 4.f;
+constexpr float MISSED_SPACE = 0.6f, UNPAIRED = 5.f;
+//! The space hit as a letter just above it ("theynare"), and two little words that don't go together ("to on").
+constexpr float SPACE_AS_LETTER = 0.8f, LITTLE_PAIR = 4.f;
+//! For a word that often follows the word before it: about a word 3 times as common.
+constexpr float CONTEXT_BONUS = 1.5f;
+//! A contraction found through a slip in it costs this on top; a possessive's apostrophe left out, this.
+constexpr float CONTRACTION_SLIP = 0.6f, MISSED_APOSTROPHE = 0.3f;
+//! The dearest single slip, first letter and all: what costs more is two.
+constexpr float ONE_SLIP = 1.6f;
+//! A known word the counts lack gives way to one the word before calls for when that is this much likelier.
+constexpr float REAL_WORD_MARGIN = 4.f;
+//! How common a word must be to be found two keys off, or with a slip in a split.
+constexpr int FOUR_TWO_SCORE = 12, SLIPPED_SCORE = 12;
 //! A three-letter word known only with capitals gets them when at least this common ("Tim", not "Jan").
 constexpr int SHORT_CAPITAL_SCORE = 13;
+//! Nothing longer is taken for words run together.
+constexpr int MAX_LENGTH = 24;
 //! What a word the counts don't have scores: the swipe words' (Pre::SwipeWords) hunspell stem, and name.
 constexpr int UNCOUNTED = 8, UNCOUNTED_NAME = 6;
 
@@ -177,6 +264,33 @@ QChar plain(QChar c)
 
 bool isApostrophe(QChar c) { return c == QLatin1Char('\'') || c == QChar(0x2019); }
 
+/*!
+ * The one-letter words of the languages with Latin letters, commonest first
+ * (the Android Pre Keyboard's dictionaries, those a lone letter becomes), then
+ * the other letters left as typed: rarer words, and English shorthand ("u"
+ * for you, "k" for OK). Empty where there are none.
+ */
+struct Singles { const char *family; QString words, kept; };
+const Singles *singles(const QString &family)
+{
+    static const Singles table[] = {
+        { "en", QStringLiteral("ia"), QStringLiteral("uk") },
+        { "fr", QStringLiteral("aày"), QString() },
+        { "es", QStringLiteral("ayo"), QStringLiteral("eu") },
+        { "it", QStringLiteral("eaèi"), QStringLiteral("o") },
+        { "pt", QStringLiteral("oae"), QStringLiteral("à") },
+        { "nl", QStringLiteral("u"), QString() },
+        { "sv", QStringLiteral("i"), QStringLiteral("åö") },
+        { "da", QStringLiteral("i"), QStringLiteral("å") },
+        { "cs", QStringLiteral("asvoz"), QStringLiteral("iku") },
+        { "pl", QStringLiteral("iwzao"), QStringLiteral("u") },
+        { "hu", QStringLiteral("a"), QStringLiteral("s") },
+    };
+    for (const Singles &s : table)
+        if (family == QLatin1String(s.family)) return &s;
+    return nullptr;
+}
+
 bool allCaps(const QString &w) { return w.size() > 1 && w == w.toUpper() && w != w.toLower(); }
 
 //! A suggestion fit to be put in for [typed]: not a part word ("auto-") nor an acronym typed small.
@@ -220,7 +334,298 @@ QString known(const QString &w, const QString &family, const Correction::Diction
     return accented(w, accents(family), d);
 }
 
+/*!
+ * [word] (lower case) as presage has it before another: what is after its
+ * apostrophe ("don't" is "don", "t"; "l'homme" "homme"), English's short
+ * verbs in full, as its texts mostly write them ("i'm going" as "am going").
+ */
+QString lastPart(const QString &word)
+{
+    int at = int(word.size());
+    while (at > 0 && !isApostrophe(word.at(at - 1))) --at;
+    if (at == 0) return word;
+    static const QHash<QString, QString> full = {
+        { "m", "am" }, { "re", "are" }, { "ve", "have" }, { "ll", "will" }, { "d", "would" }, { "s", "is" },
+    };
+    const QString part = word.mid(at);
+    return full.value(part, part);
+}
+
+/*!
+ * What rule 7 weighs a typed word's likeliest meanings with: the dictionary's
+ * words by how common they are, how they follow the word before, and the ways
+ * the checker doesn't look (words run together, a slip in a contraction).
+ */
+class Ranking
+{
+public:
+    struct Found {
+        QString word;
+        float value = -std::numeric_limits<float>::max();
+        bool isNull() const { return word.isEmpty(); }
+    };
+
+    Ranking(const Correction::Dictionary &dictionary, const QString &family, const QString &context)
+        : d(dictionary), rows(dictionary.rows.isEmpty() ? qwerty() : dictionary.rows), english(family == QLatin1String("en")),
+          smallWords(small(family)), context(context) {}
+
+    //! [w]'s score; one the counts lack is a word all the same.
+    int common(const QString &w) const
+    {
+        if (english && w.contains(QLatin1Char('\''))) {
+            const bool possessive = w.endsWith(QLatin1String("'s")) && !contractions().contains(Correction::fold(w));
+            return possessive ? common(w.chopped(2)) : contractionScore(w);
+        }
+        const int s = d.score(w.toLower());
+        return s > 0 ? s : w.at(0).isUpper() ? UNCOUNTED_NAME : UNCOUNTED;
+    }
+
+    //! [w] commonly follows [before]. Presage's words stop at an apostrophe: "don't" follows as "don" does.
+    bool follows(const QString &before, const QString &w) const
+    {
+        if (before.isEmpty() || !d.following) return false;
+        return d.following(lastPart(before)).contains(w.toLower().section(QLatin1Char('\''), 0, 0));
+    }
+    //! How much likelier [w] is for the word before.
+    float fits(const QString &w) const
+    {
+        return !w.contains(QLatin1Char(' ')) && follows(context, w) ? CONTEXT_BONUS : 0.f;
+    }
+
+    //! The contraction [lower] is one slip from, typed without its apostrophe ("csnt" -> "can't").
+    Found contraction(const QString &lower) const
+    {
+        Found best;
+        if (!english) return best;
+        const auto &all = contractions();
+        for (auto it = all.cbegin(); it != all.cend(); ++it) {
+            // Not a short one: "om" is no slip for "I'm".
+            if (it.key().size() < 4 || std::abs(it.key().size() - lower.size()) > 1) continue;
+            const float cost = Correction::slipCost(lower, it.key(), rows);
+            if (cost > ONE_SLIP) continue;
+            better(best, it.value(), common(it.value()) - COST_WEIGHT * (cost + CONTRACTION_SLIP) + fits(it.value()));
+        }
+        return best;
+    }
+
+    //! A name's possessive without its apostrophe ("mandys" -> "Mandy's"). English only: German writes it so.
+    Found possessive(const QString &lower) const
+    {
+        Found best;
+        if (!english || lower.size() < 4 || !lower.endsWith(QLatin1Char('s'))) return best;
+        const QString stem = lower.chopped(1), name = stem.left(1).toUpper() + stem.mid(1);
+        // Names only: "emails" is likelier a plural.
+        if (!d.spell(stem) && d.spell(name))
+            better(best, name + QLatin1String("'s"), common(name) - COST_WEIGHT * MISSED_APOSTROPHE);
+        return best;
+    }
+
+    //! A four-letter word with two of its letters the keys next door ("glsf" -> "glad").
+    Found nextDoorTwice(const QString &lower) const
+    {
+        Found best;
+        if (lower.size() != 4) return best;
+        QString s = lower;
+        for (int i = 0; i < s.size(); ++i) {
+            for (QChar a : nextDoor(lower.at(i))) {
+                s[i] = a;
+                for (int j = i + 1; j < s.size(); ++j) {
+                    for (QChar b : nextDoor(lower.at(j))) {
+                        s[j] = b;
+                        if (d.score(s) >= FOUR_TWO_SCORE && d.spell(s))
+                            better(best, s, d.score(s) - COST_WEIGHT * Correction::slipCost(lower, s, rows) + fits(s));
+                    }
+                    s[j] = lower.at(j);
+                }
+            }
+            s[i] = lower.at(i);
+        }
+        return best;
+    }
+
+    /*!
+     * [w] as words whose space was missed ("theyare") or hit as a letter just
+     * above the space bar ("theynare"). One of two may have a slip of its own
+     * ("thatsycks" -> "that sucks"), or the second be two words again
+     * ("idontknow" -> "I don't know"); not when [deep] is false. Each must be
+     * an everyday word, so a typo isn't taken apart into rare bits.
+     */
+    Found split(const QString &w, const QString &before, bool deep = true) const
+    {
+        Found best;
+        if (w.size() < 3) return best;
+        const auto consider = [&](const QString &a, const QString &b, float cost) {
+            Found fa = whole(a), fb = whole(b);
+            if (fa.isNull() && fb.isNull()) return;
+            if (fa.isNull()) {
+                if (deep) fa = slipped(a);
+            } else if (fb.isNull() && deep) {
+                fb = slipped(b);
+                const Found two = split(b, a, false);
+                if (!two.isNull()) better(fb, two.word, two.value);
+            }
+            if (fa.isNull() || fb.isNull()) return;
+            const QString second = fb.word.section(QLatin1Char(' '), 0, 0);
+            const bool bothSmall = smallWords.contains(fa.word.toLower()) && smallWords.contains(second.toLower());
+            // Two of the smallest have to go together: "toon" is no "to on"; "alot" is "a lot".
+            const bool paired = (bothSmall && (a.size() + second.size() >= 5 || (a.size() == 1 && second.size() >= 3)))
+                                || follows(fa.word.toLower(), second);
+            // Elsewhere than in English, only a small word is taken off another, as rule 8.
+            if (!english && !paired && !smallWords.contains(fa.word.toLower()) && !smallWords.contains(second.toLower()))
+                return;
+            // A contraction without its apostrophe ("itd") is half of a split only beside a word it goes with.
+            const auto bare = [](const QString &x, const QString &t) {
+                return x.contains(QLatin1Char('\'')) && !t.contains(QLatin1Char('\''));
+            };
+            if (!paired && (bare(fa.word, a) || bare(second, b))) return;
+            const bool little = !paired && fa.word.size() + second.size() < 6 && std::max(fa.word.size(), second.size()) < 4;
+            better(best, fa.word + QLatin1Char(' ') + fb.word,
+                   std::min(fa.value, fb.value) - COST_WEIGHT * cost - (paired ? 0.f : UNPAIRED) - (little ? LITTLE_PAIR : 0.f)
+                       + (follows(before, fa.word) ? CONTEXT_BONUS : 0.f));
+        };
+        for (int i = 1; i < w.size(); ++i) consider(w.left(i), w.mid(i), MISSED_SPACE);
+        for (int i = 1; i + 1 < w.size(); ++i)
+            if (QStringLiteral("cvbn").contains(w.at(i))) consider(w.left(i), w.mid(i + 1), SPACE_AS_LETTER);
+        return best;
+    }
+
+    /*!
+     * [lower], a word the dictionary knows but the counts don't, as one that
+     * commonly follows the word before and is a slip away: "dint" after "I" is
+     * "don't". Null to leave it.
+     */
+    Found realWordSlip(const QString &lower) const
+    {
+        Found best;
+        if (context.isEmpty() || !d.following || lower.size() < 3 || d.score(lower) > 0) return best;
+        const QStringList next = d.following(context);
+        for (const QString &w : next) {
+            // Half of a contraction is no word ("don").
+            if (w.size() < 3 || w.at(0) != lower.at(0) || std::abs(w.size() - lower.size()) > 1 || heads().contains(w)) continue;
+            const float cost = Correction::slipCost(lower, w, rows);
+            if (cost < ONE_SLIP && d.spell(w)) better(best, w, common(w) - COST_WEIGHT * cost + CONTEXT_BONUS);
+        }
+        if (english) {
+            const Found c = contraction(lower);
+            if (!c.isNull() && follows(context, c.word)) better(best, c.word, c.value);
+        }
+        return best.value >= UNCOUNTED + REAL_WORD_MARGIN ? best : Found();
+    }
+
+    static void better(Found &best, const QString &word, float value)
+    {
+        if (value > best.value) best = { word, value };
+    }
+
+private:
+    //! What presage has of the n't contractions: "don" of "don't".
+    static const QSet<QString> &heads()
+    {
+        static const QSet<QString> set = [] {
+            QSet<QString> s;
+            for (const QString &c : contractions())
+                if (c.endsWith(QLatin1String("n't"))) s << c.chopped(2);
+            return s;
+        }();
+        return set;
+    }
+
+    //! The letters on the keys around [c].
+    QString nextDoor(QChar c) const
+    {
+        QString out;
+        for (const QString &row : rows)
+            for (QChar k : row)
+                if (nextTo(rows, c, k)) out += k;
+        return out;
+    }
+
+    //! [h], a part of a split, as an everyday word as typed ("dont" as "don't").
+    Found whole(const QString &h) const
+    {
+        if (english) {
+            if (h == QLatin1String("i")) return { QStringLiteral("I"), 24.f };
+            const QString c = contractions().value(h);
+            if (!c.isEmpty()) return { c, float(common(c)) };
+        }
+        if (h.size() == 1) return smallWords.contains(h) ? Found{ h, float(common(h)) } : Found();
+        // How common it must be: very, when it is short. A small word is.
+        const int least = smallWords.contains(h) ? 1 : h.size() == 2 ? 18 : h.size() == 3 ? 14 : 10;
+        const int s = d.score(h);
+        return s >= least && d.spell(h) ? Found{ h, float(s) } : Found();
+    }
+
+    //! [h], a part of a split, as the likeliest everyday word one key off it ("sycks" -> "sucks").
+    Found slipped(const QString &h) const
+    {
+        Found best;
+        // Any slip in any word took words the dictionary lacks apart.
+        if (h.size() < 5) return best;
+        QString s = h;
+        for (int i = 0; i < h.size(); ++i) {
+            for (QChar c : nextDoor(h.at(i))) {
+                s[i] = c;
+                // One the counts lack too ("sucks"): they come of few texts, and old ones.
+                const int score = d.score(s) > 0 ? d.score(s) : UNCOUNTED;
+                if ((score == UNCOUNTED || score >= SLIPPED_SCORE) && d.spell(s))
+                    better(best, s, score - COST_WEIGHT * Correction::slipCost(h, s, rows));
+            }
+            s[i] = h.at(i);
+        }
+        return best;
+    }
+
+    const Correction::Dictionary &d;
+    const QStringList &rows;
+    const bool english;
+    const QStringList smallWords;
+    const QString context;
+};
+
+/*!
+ * A letter on its own that is no word: the one-letter word on a key next to it
+ * ("s" -> "a", "o" -> "I"), one that goes with the word before first. Empty to
+ * leave it: it is a word, shorthand for one, or near none ("plan b").
+ */
+QString loneLetter(const QString &typed, const QString &family, const QString &context, const Correction::Dictionary &d)
+{
+    const Singles *s = singles(family);
+    const QChar c = typed.at(0).toLower();
+    if (!s || !c.isLetter() || s->words.contains(c) || s->kept.contains(c)) return QString();
+    const QStringList &rows = d.rows.isEmpty() ? qwerty() : d.rows;
+    const QStringList next = context.isEmpty() || !d.following ? QStringList() : d.following(context);
+    QString best;
+    for (QChar w : s->words) {
+        const QString word = family == QLatin1String("en") && w == QLatin1Char('i') ? QStringLiteral("I") : QString(w);
+        if (!nextTo(rows, c, w) || !d.spell(word)) continue;
+        if (next.contains(QString(w))) return word;
+        if (best.isEmpty()) best = word;
+    }
+    return best;
+}
+
 } // namespace
+
+QString Correction::contextOf(const QString &left)
+{
+    int end = int(left.size());
+    while (end > 0 && left.at(end - 1).isSpace()) --end;
+    // Nothing there may be a field that doesn't say what is: no telling.
+    if (end == 0) return QString();
+    if (left.indexOf(QLatin1Char('\n'), end) >= 0) return QStringLiteral("<s>");
+    const QChar last = left.at(end - 1);
+    if (QStringLiteral(".!?؟").contains(last)) return QStringLiteral("<s>");
+    if (last == QLatin1Char(',') || last == QChar(0x060C)) return QStringLiteral("<,>");
+    // Joined to the word being typed ("un-"), or no word.
+    if (end == left.size() || !last.isLetter()) return QString();
+    int start = end;
+    while (start > 0 && (left.at(start - 1).isLetter() || left.at(start - 1).isMark()
+                         || isApostrophe(left.at(start - 1)))) --start;
+    if (start > 0 && !left.at(start - 1).isSpace()
+        && !QStringLiteral("([{\"“‘«¿¡").contains(left.at(start - 1)))
+        return QString();
+    return lastPart(left.mid(start, end - start).toLower());
+}
 
 QString Correction::fold(const QString &word)
 {
@@ -306,7 +711,7 @@ float Correction::slipCost(const QString &typed, const QString &word, const QStr
 }
 
 QString Correction::choose(const QString &typed, const QString &language, const Dictionary &dictionary,
-                           const QStringList &predictions)
+                           const QStringList &predictions, const QString &context)
 {
     const Dictionary &d = dictionary;
     if (typed.isEmpty() || !d.spell || !d.suggest) return typed;
@@ -317,7 +722,26 @@ QString Correction::choose(const QString &typed, const QString &language, const 
     if (!spelledOut.isEmpty()) return spelledOut;
     const QString extra = extraWord(typed, language);
     if (!extra.isEmpty()) return extra;
-    if (d.spell(typed)) return typed;
+    const bool en = family == QLatin1String("en");
+    // The owner's own words stay, whatever they look like.
+    const auto owned = [&] { return d.owned && d.owned(typed); };
+    const bool plainCase = typed == lower || typed == casedLike(typed, lower);
+    if (en && plainCase) {
+        const QString meant = contractionMeant(lower, context);
+        if (!meant.isEmpty() && !owned()) return casedLike(typed, meant);
+    }
+    // The checkers know every letter.
+    if (typed.size() == 1) {
+        const QString word = loneLetter(typed, family, context, d);
+        if (!word.isEmpty() && !owned()) return casedLike(typed, word);
+    }
+    if (d.spell(typed)) {
+        if (d.score && plainCase) {
+            const Ranking::Found slip = Ranking(d, family, context).realWordSlip(lower);
+            if (!slip.isNull() && !owned()) return casedLike(typed, slip.word);
+        }
+        return typed;
+    }
 
     const QStringList suggested = d.suggest(typed);
     const QString folded = fold(typed);
@@ -367,28 +791,38 @@ QString Correction::choose(const QString &typed, const QString &language, const 
     };
     // The likeliest, by how common each is and what slip made the typed word of it.
     if (d.score) {
-        const auto common = [&](const QString &w) {
-            const int s = d.score(w.toLower());
-            return s > 0 ? s : w.at(0).isUpper() ? UNCOUNTED_NAME : UNCOUNTED;
-        };
-        QString best;
-        float bestValue = -std::numeric_limits<float>::max();
+        const Ranking rank(d, family, context);
+        Ranking::Found best;
+        // Whether one slip explains it: only else are two looked for.
+        bool oneSlip = false;
         for (const QString &s : suggested) {
             if (!fit(typed, s)) continue;
-            float value;
             if (s.contains(QLatin1Char(' '))) {
+                // split() weighs everyday words; the checker's are for when nothing else is near ("the widget").
                 if (!runTogether(s)) continue;
                 const QStringList parts = s.split(QLatin1Char(' '));
                 const bool pair = smallWords.contains(parts.at(0).toLower()) && smallWords.contains(parts.at(1).toLower());
-                value = std::min(common(parts.at(0)), common(parts.at(1)))
-                        - COST_WEIGHT * (MISSED_SPACE + (pair ? 0.f : UNPAIRED));
-            } else {
-                value = common(s) - COST_WEIGHT * slipCost(lower, s.toLower(), d.rows);
+                Ranking::better(best, s, std::min(rank.common(parts.at(0)), rank.common(parts.at(1)))
+                                             - COST_WEIGHT * (MISSED_SPACE + (pair ? 0.f : UNPAIRED)));
+                continue;
             }
+            const float cost = slipCost(lower, s.toLower(), d.rows);
+            oneSlip = oneSlip || cost <= ONE_SLIP;
             // Level, the checker's order.
-            if (value > bestValue) { bestValue = value; best = s; }
+            Ranking::better(best, s, rank.common(s) - COST_WEIGHT * cost + rank.fits(s));
         }
-        if (!best.isEmpty()) return casedLike(typed, best);
+        const bool letters = std::all_of(lower.cbegin(), lower.cend(), [](QChar c) { return c.isLetter(); });
+        if (letters && lower.size() <= MAX_LENGTH) {
+            QList<Ranking::Found> more = { rank.contraction(lower), rank.possessive(lower), rank.split(lower, context) };
+            if (!oneSlip) more << rank.nextDoorTwice(lower);
+            for (const Ranking::Found &f : more)
+                if (!f.isNull()) Ranking::better(best, f.word, f.value);
+        }
+        if (!best.isNull()) {
+            // A slip in a word that is also a contraction ("wrll" -> "well"), where that is what is meant.
+            const QString meant = en ? contractionMeant(best.word, context) : QString();
+            return casedLike(typed, meant.isEmpty() ? best.word : meant);
+        }
         return predictions.isEmpty() ? typed : casedLike(typed, predictions.first());
     }
     // Two letters the wrong way round ("taht" -> "that"), or two words run together ("alot" ->
