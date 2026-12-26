@@ -1877,11 +1877,6 @@ void InputMethod::update()
         newContentType = FreeTextContentType;
     }
 
-    // The Pre Keyboard's bar follows the editor (preeditEnabled), as the word
-    // ribbon does; here it only checks for a capital and offers a paste.
-    if (d->pre.active())
-        d->pre.update();
-
     bool predictionValid = false;
     const bool predictionAsked = inputMethodHost()->predictionEnabled(predictionValid);
 
@@ -1998,6 +1993,15 @@ void InputMethod::update()
     updateSpellingSuggestions(ok ? text : QString(), ok ? position : -1);
 
     updateAutoCaps();
+
+    // The Pre Keyboard's bar follows the editor (preeditEnabled), as the word
+    // ribbon does; here it only checks for a capital and offers a paste. Last,
+    // once the text the application reported is in and the field's capitals are
+    // settled: asked before, it went by the report before this one. That is an
+    // empty field while the first word is being typed, so the second word was
+    // given a capital, and nothing asked again to take it back.
+    if (d->pre.active())
+        d->pre.update();
 }
 
 namespace {
