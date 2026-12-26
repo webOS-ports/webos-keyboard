@@ -46,6 +46,9 @@
 #include <QSet>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointingDevice>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QRandomGenerator>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -836,6 +839,53 @@ private Q_SLOTS:
         view.updateCaps();
         QCOMPARE(view.m_shift, S::Lock);
         tap(); QCOMPARE(view.m_shift, S::Off);
+    }
+
+    /*
+     * Typing quickly, a finger lands before the last one lifts: each key is
+     * typed once, though the second finger's press comes twice. Qt Quick
+     * does that with an item under the keys that takes touches (round 1), and
+     * LuneOS's compositor sends it in two events, up to 1 ms apart (round 2).
+     */
+    void overlappingFingersTypeEachKeyOnce()
+    {
+        Recorder rec;
+        Pre::Controller c;
+        c.setBridge(rec.bridge());
+        c.setKeyboardState(true, false, { QStringLiteral("en") }, QStringLiteral("en"));
+        QQuickWindow window;
+        Pre::KeyboardView view;
+        showKeys(view, Pre::Language::byId(QStringLiteral("en")), 1080, 1080, false, Pre::Settings::Height::Medium);
+        view.setControllerObject(&c);
+        QQuickItem under(window.contentItem());
+        under.setAcceptedMouseButtons(Qt::LeftButton);
+        under.setSize(view.size());
+        view.setParentItem(window.contentItem());
+        window.resize(qCeil(view.width()), qCeil(view.height()));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        const auto key = [&view](const QString &text) {
+            for (const auto &z : view.m_zones)
+                if (z.slot.drawn && z.slot.key->text == text) return z.rect.center().toPoint();
+            return QPoint();
+        };
+        const QPoint n = key(QStringLiteral("n")), g = key(QStringLiteral("g"));
+        QVERIFY(!n.isNull() && !g.isNull());
+        const auto typed = [&rec](const QString &text) {
+            return rec.calls.count(QStringLiteral("release %1|").arg(text));
+        };
+        QScopedPointer<QPointingDevice> screen(QTest::createTouchDevice());
+
+        for (int round = 1; round <= 2; ++round) {
+            QTest::touchEvent(&window, screen.data()).press(0, n);
+            QTest::touchEvent(&window, screen.data()).move(0, n).press(1, g);
+            if (round == 2) QTest::touchEvent(&window, screen.data()).move(0, n).press(1, g);
+            QTest::touchEvent(&window, screen.data()).release(0, n).move(1, g);
+            QTest::touchEvent(&window, screen.data()).release(1, g);
+            QVERIFY2(typed(QStringLiteral("n")) == round && typed(QStringLiteral("g")) == round,
+                     qPrintable(rec.calls.join(QLatin1String(", "))));
+        }
     }
 
     /*
