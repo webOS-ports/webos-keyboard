@@ -196,6 +196,12 @@ The KEY2 driver renames its input device by keyboard variant
 (`stmpe_keypad`, `stmpe_azerty_keypad`, `stmpe_qwertz_keypad`), so the right one
 of the three profiles is picked automatically.
 
+Its Sym key is an `emojiKeys` entry: it opens the symbols page, and Sym again
+puts it away, as on the Q25 and the Titan Pocket. The `sym` levels, BlackBerry's
+second set of characters, are not printed on the key faces and stay in the
+profiles for reference; naming 100 in `symKeys` instead of `emojiKeys` brings
+them back.
+
 ### The three keyboards that report `aw9523-key`
 
 The Titan, Titan Pocket and Titan Slim all register the same input device name,
