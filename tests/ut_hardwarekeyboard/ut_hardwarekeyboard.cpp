@@ -198,6 +198,7 @@ private Q_SLOTS:
     void testShippedProfilesAreWellFormed();
     void testShippedProfilesLoad();
     void testEmojiKeyIsTakenWholeAndInsertsNothing();
+    void testKey2Sym();
     void testTitanPocketSymAndCapsLock();
     void testTitanCapsLock();
     void testShiftHeldOverAKeyIsNotATap();
@@ -1382,6 +1383,35 @@ void Ut_HardwareKeyboard::testEmojiKeyIsTakenWholeAndInsertsNothing()
     // A key it does not name is untouched.
     QCOMPARE(keyboard.handleKey(QEvent::KeyPress, 30 + 8, Qt::NoModifier, &text),
              HardwareKeyboard::NotHandled);
+}
+
+//! The shipped KEY2 profiles: Sym opens the symbols and leaves no level behind.
+void Ut_HardwareKeyboard::testKey2Sym()
+{
+    qputenv("LUNEOS_KEYBOARD_HW_LAYOUT_DIR",
+            QByteArray(LUNEOS_KEYBOARD_SOURCE_DATA_DIR "/hwkeyboard"));
+
+    for (const char *variant : { "stmpe_keypad", "stmpe_qwertz_keypad", "stmpe_azerty_keypad" }) {
+        writeDevices(deviceBlock(QString::fromLatin1(variant), QwertyKeys));
+
+        HardwareKeyboard keyboard;
+        QString text;
+        keyboard.rescan();
+        QVERIFY2(keyboard.profileName().startsWith(QLatin1String("athena-")), variant);
+
+        QCOMPARE(keyboard.handleKey(QEvent::KeyPress, sc(KEY_RIGHTALT), Qt::NoModifier, &text),
+                 HardwareKeyboard::EmojiPanel);
+        QCOMPARE(keyboard.handleKey(QEvent::KeyRelease, sc(KEY_RIGHTALT), Qt::NoModifier, &text),
+                 HardwareKeyboard::Consumed);
+        QVERIFY(text.isEmpty());
+        QVERIFY(!keyboard.isSymActive());
+
+        // Alt still picks the key face.
+        keyboard.handleKey(QEvent::KeyPress, sc(KEY_LEFTALT), Qt::NoModifier, &text);
+        QCOMPARE(keyboard.handleKey(QEvent::KeyPress, sc(KEY_W), Qt::AltModifier, &text),
+                 HardwareKeyboard::Text);
+        QCOMPARE(text, QStringLiteral("1"));
+    }
 }
 
 //! The shipped Titan Pocket profile against that phone's own keyboard: Sym

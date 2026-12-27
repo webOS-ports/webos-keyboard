@@ -11,12 +11,13 @@
     "altKeys": [
         56
     ],
-    "symKeys": [
-        100
-    ],
+    "symKeys": [],
     "shiftKeys": [
         42,
         54
+    ],
+    "emojiKeys": [
+        100
     ],
     "lockOnDoubleTap": true,
     "levels": {
