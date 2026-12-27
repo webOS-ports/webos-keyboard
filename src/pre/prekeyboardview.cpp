@@ -2048,6 +2048,8 @@ void KeyboardView::pointerCancel()
 
 void KeyboardView::touchEvent(QTouchEvent *event)
 {
+    // The first finger down, or none left: whatever was missed before is over.
+    if (event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchCancel) m_fingersDown.clear();
     if (event->type() == QEvent::TouchCancel) {
         pointerCancel();
         event->accept();
@@ -2058,6 +2060,11 @@ void KeyboardView::touchEvent(QTouchEvent *event)
         const QPointF pos = pt.position();
         switch (pt.state()) {
         case QEventPoint::Pressed:
+            // A finger already down cannot land again: the compositor, and Qt
+            // Quick with an item under this one, send a second finger's press
+            // twice, and the repeat would type its key again.
+            if (m_fingersDown.contains(pt.id())) { any = true; break; }
+            m_fingersDown.insert(pt.id());
             if (pointerDown(pt.id(), pos.x(), pos.y())) any = true;
             break;
         case QEventPoint::Updated:
@@ -2065,6 +2072,7 @@ void KeyboardView::touchEvent(QTouchEvent *event)
             any = true;
             break;
         case QEventPoint::Released:
+            m_fingersDown.remove(pt.id());
             pointerUp(pt.id(), pos.x(), pos.y());
             any = true;
             break;

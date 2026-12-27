@@ -33,6 +33,7 @@
 #include <QPointer>
 #include <QQuickPaintedItem>
 #include <QStringList>
+#include <QSet>
 #include <QTimer>
 #include <QVector>
 
@@ -339,6 +340,8 @@ private:
 
     // Touch.
     int m_finger = -1;
+    //! The fingers on the view, to know a press sent twice by.
+    QSet<int> m_fingersDown;
     bool m_spent = false;
     bool m_held = false;
     qreal m_downX = 0, m_downY = 0;
