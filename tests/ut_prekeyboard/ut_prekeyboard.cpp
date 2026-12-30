@@ -1721,6 +1721,56 @@ private Q_SLOTS:
     }
 
     /*
+     * A page asked for from a physical keyboard goes with the field it was
+     * asked for in: the next one has the physical keys alone. A field that
+     * loses the focus for a moment keeps it, and so do keys that are up for
+     * any other reason.
+     */
+    void hardwarePageGoesWithItsField()
+    {
+        Recorder rec;
+        Pre::Bridge b = rec.bridge();
+        b.collapse = [&rec] { rec.calls << QStringLiteral("collapse"); };
+        Pre::Controller c;
+        c.setBridge(b);
+        c.setDataDir(QStringLiteral(PRE_DATA_DIR));
+        c.setKeyboardState(true, false, { QStringLiteral("en") }, QStringLiteral("en"));
+        Pre::KeyboardView view;
+        showKeys(view, Pre::Language::byId(QStringLiteral("en")), 1080, 1080, false, Pre::Settings::Height::Medium);
+        const auto collapses = [&rec] { return rec.calls.count(QStringLiteral("collapse")); };
+
+        for (const bool emoji : { false, true }) {
+            rec.calls.clear();
+            c.startInput();
+            if (emoji) c.openEmojiFromHardware();
+            else QVERIFY(c.openSymbolsFromHardware());
+            view.setControllerObject(&c);
+
+            // The focus gone and straight back: the page stays.
+            c.finishInput();
+            c.startInput();
+            QTest::qWait(500);
+            QCOMPARE(collapses(), 0);
+            QVERIFY(c.hardwareKeys());
+            QCOMPARE(view.m_page, emoji ? Pre::KeyboardView::Page::Emoji : Pre::KeyboardView::Page::Symbols);
+
+            // The field left: the keys go, once.
+            c.finishInput();
+            QTRY_COMPARE(collapses(), 1);
+            QVERIFY(!c.hardwareKeys());
+            view.setControllerObject(nullptr);
+        }
+
+        // Keys that are up for typing on are not put away.
+        rec.calls.clear();
+        view.setControllerObject(&c);
+        c.startInput();
+        c.finishInput();
+        QTest::qWait(500);
+        QCOMPARE(collapses(), 0);
+    }
+
+    /*
      * Emoji suggestions on: the word being typed, or swiped, has its emoji in
      * the bar's right-hand place; tapping it puts the emoji in for the word,
      * as it is whatever shift says, and it is a recent emoji. Not for the next

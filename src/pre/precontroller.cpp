@@ -30,7 +30,6 @@
 #include <QGuiApplication>
 #include <QLocale>
 #include <QLoggingCategory>
-#include <QTimer>
 
 #include <algorithm>
 #include <limits>
@@ -87,6 +86,9 @@ Controller::Controller(QObject *parent)
     , m_ownEditAt(NEVER)
 {
     m_pool.setMaxThreadCount(1);
+    m_leftField.setSingleShot(true);
+    m_leftField.setInterval(300);
+    connect(&m_leftField, &QTimer::timeout, this, [this] { if (hardwareKeys()) backToHardware(); });
     // Something copied or cut while the keys are up: offered at once, not at the next keystroke.
     if (QClipboard *cb = QGuiApplication::clipboard())
         connect(cb, &QClipboard::dataChanged, this, &Controller::offerPaste);
@@ -307,6 +309,7 @@ void Controller::writePrefs(const QJsonObject &pre)
 
 void Controller::startInput()
 {
+    m_leftField.stop();
     // Listening was for the field before; what it heard has nowhere to go.
     endDictation(false);
     m_voiceFor.clear();
@@ -333,6 +336,7 @@ void Controller::startInput()
 void Controller::finishInput()
 {
     endDictation(false);
+    if (hardwareKeys()) m_leftField.start();
     if (m_view) m_view->hidden();
     if (m_deleting) {
         m_deleting = false;
