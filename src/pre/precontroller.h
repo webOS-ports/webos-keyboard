@@ -33,6 +33,7 @@
 #include <QSharedPointer>
 #include <QStringList>
 #include <QThreadPool>
+#include <QTimer>
 #include <QVector>
 
 #include <atomic>
@@ -420,6 +421,10 @@ private:
     HardwarePage m_hardwarePage = HardwarePage::None;
     void showHardwarePage();
     void backToHardware();
+    //! The page was for the field it was asked for in: with that left, the keys
+    //! go, or the next field came up with them. Not at once, as a field can lose
+    //! the focus and have it back in the same moment.
+    QTimer m_leftField;
     //! With the word engine off (emojiWithoutWords()): the word in the field, ending at the
     //! cursor, the bar's emoji is for.
     QString m_bareWord;
