@@ -32,6 +32,7 @@
 
 #include "abstracttexteditor.h"
 #include "logic/abstractlanguagefeatures.h"
+#include "logic/correctiondata.h"
 #include "logic/languageplugininterface.h"
 #include "logic/wordengine.h"
 #include "models/key.h"
@@ -180,6 +181,15 @@ class TestWordEngine : public QObject
     }
 
 private Q_SLOTS:
+    // The languages' data as the repository has it; on a device, as installed.
+    void initTestCase()
+    {
+        const QString source = QStringLiteral(LUNEOS_KEYBOARD_CORRECTION_SOURCE);
+        Logic::CorrectionData::setDirectory(QDir(source).exists()
+                                         ? source : QStringLiteral("/usr/share/maliit/plugins/org/luneos/correction"));
+        QVERIFY2(!Logic::CorrectionData::of(QStringLiteral("en")).isEmpty(), qPrintable(Logic::CorrectionData::directory()));
+    }
+
     // ---- The checker follows either setting ----
 
     void checkerLoaded_data()

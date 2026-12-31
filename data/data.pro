@@ -15,7 +15,12 @@ hwkeyboard.files = hwkeyboard
 pre.path = $${LUNEOS_KEYBOARD_DATA_DIR}
 pre.files = pre
 
-INSTALLS += styles hwkeyboard pre
+# What each language writes with an apostrophe, for autocorrect (CorrectionData).
+# Made by tools/build_correction.py; see plugins/CORPORA.md for source and licence.
+correction.path = $${LUNEOS_KEYBOARD_DATA_DIR}
+correction.files = correction
+
+INSTALLS += styles hwkeyboard pre correction
 
 # Predictive T9's word lists ($${LUNEOS_KEYBOARD_DATA_DIR}/t9/<language>.t9)
 # are not made here: only a phone with a telephone keypad uses them, so they

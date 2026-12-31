@@ -43,6 +43,13 @@ namespace Logic {
  *    extraWord()).
  *    Those that are also words ("ill", "its", "were") only after a word that
  *    makes it all but certain: "I think ill" -> "I'll", but "was ill".
+ *    Which words these are, and after what, is the language's data
+ *    (CorrectionData: data/correction/<language>.tsv, counted from Tatoeba's
+ *    sentences), not a list here. Any language with such a file gets the
+ *    same: the words that are words without their apostrophe too after the
+ *    words that settle it (Dutch "zon" -> "zo'n"), the others when the
+ *    dictionary doesn't know them as typed (rule 2) and does with the
+ *    apostrophe ("cest" -> "c'est", "fotos" -> "foto's", "пять" -> "п'ять").
  * 2. A word the dictionary knows stays as it is. Except (Android 1.4.5) a
  *    letter on its own that is no word, which is the one-letter word on a key
  *    beside it ("s" -> "a", "o" -> "I"; not "u", "k" or "plan b"); and a word
@@ -122,7 +129,8 @@ public:
      * Rule 1 alone: [word] as English writes it when it is a contraction
      * without its apostrophe or the letter "i" ("dont" -> "don't", "i" ->
      * "I"); empty for any other word, or another language. Presage's next
-     * words come out of its lower-case tokens, and get this too.
+     * words come out of its lower-case tokens, and get this too. Not the
+     * contractions that are words too ("ill"), which go by the word before.
      */
     static QString english(const QString &word, const QString &language);
 
