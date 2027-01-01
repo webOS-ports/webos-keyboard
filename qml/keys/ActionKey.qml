@@ -65,6 +65,9 @@ CharKey {
         height: UI.formFactor === "tablet" ? parent.height * 0.7 : actionKeyRoot.height > actionKeyRoot.width ? parent.height * 0.5 : parent.width * 0.5
         smooth: true
         fillMode: Image.PreserveAspectFit
+        // Without a width the picture is never drawn wider than its file, and
+        // is too small on a screen with more pixels than the TouchPad's.
+        width: parent.width
     }
 
     Text {
