@@ -22,6 +22,10 @@
 
 #include <QHash>
 #include <QString>
+#include <QStringList>
+
+struct sqlite3;
+struct sqlite3_stmt;
 
 namespace MaliitKeyboard {
 namespace Logic {
@@ -42,6 +46,32 @@ QString presageFile(const QString &languageId,
                     const QString &libDir = QStringLiteral("/usr/share/maliit/plugins/org/luneos/lib"));
 //! The score for a word seen [count] times, the commonest [max] times.
 int score(qint64 count, qint64 max);
+
+/*!
+ * Which words follow which, from the same database's 2-grams: read a word at a
+ * time as it is asked for, and kept, since a language has some 100,000 pairs.
+ */
+class Pairs
+{
+public:
+    Pairs() = default;
+    ~Pairs();
+    Pairs(const Pairs &) = delete;
+    Pairs &operator=(const Pairs &) = delete;
+
+    //! From presage database [dbFile] from here on; none with an empty or missing one.
+    void open(const QString &dbFile);
+    //! The MOST words seen most often after [word] (lower case), more than once each, commonest first.
+    QStringList following(const QString &word);
+
+    static constexpr int MOST = 5;
+
+private:
+    void close();
+    sqlite3 *m_db = nullptr;
+    sqlite3_stmt *m_query = nullptr;
+    QHash<QString, QStringList> m_known;
+};
 
 } // namespace WordCounts
 } // namespace Logic

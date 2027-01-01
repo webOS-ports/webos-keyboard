@@ -317,6 +317,7 @@ void Controller::startInput()
     m_lastSpaceAt = NEVER;
     m_autoTail.clear();
     m_spaceIsLast = false;
+    m_digitIsLast = false;
     forgetFace();
     m_swiped.clear();
     m_swipeGuesses.clear();
@@ -356,8 +357,14 @@ void Controller::update()
         if (m_deleting) m_ownEditAt = now();
         if (position >= 0 && now() - m_ownEditAt > OWN_EDIT_MS) {
             m_tapped = true;
-            m_fixTyped.clear();
-            m_fixed.clear();
+            m_digitIsLast = false;
+            // Unless the cursor is right behind the corrected word, with the space or period and
+            // space that ended it: then it is the correction itself, from an app slower than
+            // OWN_EDIT_MS to tell of it (a web page takes half a second).
+            if (!m_bridge.before || !m_bridge.before(int(m_fixed.size()) + 2).contains(m_fixed)) {
+                m_fixTyped.clear();
+                m_fixed.clear();
+            }
             forgetFace();
         }
     }
@@ -656,6 +663,7 @@ void Controller::onPick(int i, int caps)
             addRecentEmoji(f.emoji);
             m_autoTail.clear();
             m_spaceIsLast = false;
+            m_digitIsLast = false;
             m_lastSpaceAt = NEVER;
         }
         showBar();
@@ -692,6 +700,7 @@ void Controller::onPick(int i, int caps)
             if (i == 2 && m_barEmoji) addRecentEmoji(w);
             m_autoTail.clear();
             m_spaceIsLast = true;
+            m_digitIsLast = false;
             m_lastSpaceAt = now();
         }
         showBar();
@@ -721,6 +730,7 @@ void Controller::onPick(int i, int caps)
     // space a comma goes in front of.
     m_autoTail.clear();
     m_spaceIsLast = true;
+    m_digitIsLast = false;
     m_lastSpaceAt = now();
 }
 
@@ -769,6 +779,13 @@ void Controller::onRemoveWord(const QString &word)
 void Controller::onText(const QString &text)
 {
     if (text.isEmpty()) return;
+    typeText(text);
+    // Known here before the app tells: see punctuate().
+    m_digitIsLast = text.back().isDigit();
+}
+
+void Controller::typeText(const QString &text)
+{
     endDictation(true);
     // Anything typed moves on from the last correction (this may make another).
     m_fixTyped.clear();
@@ -928,7 +945,10 @@ bool Controller::punctuate(const QString &text)
     }
     key(text);
     before += text;
-    if (SENTENCE.contains(text.at(0)) && punctuationWantsSpace(before, m_bridge.after ? m_bridge.after(1) : QString())) {
+    // Straight after a digit there is none, whatever the field shows yet: an app slow to
+    // tell its text showed "1." when the period after "1.4" was typed, and got "1.4. 5".
+    if (SENTENCE.contains(text.at(0)) && !m_digitIsLast
+        && punctuationWantsSpace(before, m_bridge.after ? m_bridge.after(1) : QString())) {
         key(QStringLiteral(" "));
         m_autoTail = text + QLatin1Char(' ');
     } else if (snap && typedSpace) {
@@ -997,6 +1017,7 @@ void Controller::onBackspace(bool)
     // Straight after a period, it takes just the period's space.
     m_autoTail.clear();
     m_spaceIsLast = false;
+    m_digitIsLast = false;
     m_lastSpaceAt = NEVER;
     if (!undone) backspaceKey();
 }
@@ -1013,8 +1034,11 @@ void Controller::onBackspaceHeld(bool held, bool lifted)
             m_deleting = false;
             return;
         }
+        // Straight after a correction it puts back what was typed, and only held on does it delete.
+        m_undone = undoCorrection();
         m_autoTail.clear();
         m_spaceIsLast = false;
+        m_digitIsLast = false;
         m_lastSpaceAt = NEVER;
         forgetFace();
         m_deleting = true;
@@ -1025,11 +1049,12 @@ void Controller::onBackspaceHeld(bool held, bool lifted)
     m_deleting = false;
     // What the repeats deleted moved the cursor: the keyboard's doing, not a tap.
     m_ownEditAt = now();
-    if (lifted) {
+    if (lifted && !m_undone) {
         if (m_bridge.release) m_bridge.release(QString(), BACKSPACE);
     } else if (m_bridge.cancelRepeat) {
         m_bridge.cancelRepeat();
     }
+    m_undone = false;
     // The bar waited (idleWords()): now it is asked, once, about what is left.
     update();
 }
@@ -1045,6 +1070,7 @@ void Controller::onEnter()
     if (autoSpaced()) backspaceKey();
     m_autoTail.clear();
     m_spaceIsLast = false;
+    m_digitIsLast = false;
     m_lastSpaceAt = NEVER;
     if (m_bridge.press) m_bridge.press(QString(), RETURN);
     if (m_bridge.release) m_bridge.release(QString(), RETURN);
@@ -1054,6 +1080,7 @@ void Controller::onCursor(int dx, int dy, bool select)
 {
     endDictation(true);
     forgetFace();
+    m_digitIsLast = false;
     if (m_bridge.cursor) m_bridge.cursor(dx, dy, select);
 }
 
@@ -1359,6 +1386,7 @@ void Controller::dictationFinal(const QString &text)
         m_fixed.clear();
         m_autoTail.clear();
         m_spaceIsLast = false;
+        m_digitIsLast = false;
         m_lastSpaceAt = NEVER;
         forgetFace();
         m_bridge.commit(joined);

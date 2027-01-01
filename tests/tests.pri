@@ -32,6 +32,11 @@ INCLUDEPATH += $$PWD/../src/plugin $$PWD/../src/lib $$PWD/../src
 # keyboard profiles installed does not have them turn up in a test's results.
 DEFINES += LUNEOS_KEYBOARD_DATA_DIR=\\\"/nonexistent/luneos-keyboard\\\"
 
+# CorrectionData's files (what a language writes with an apostrophe) as they
+# are in the repository, for the tests of Correction; a test run on a device,
+# where there is no source tree, reads the installed ones instead.
+DEFINES += LUNEOS_KEYBOARD_CORRECTION_SOURCE=\\\"$$PWD/../data/correction\\\"
+
 DESTDIR = $$OUT_PWD
 
 # Tests run headless: none of them wants a display, and the offscreen platform

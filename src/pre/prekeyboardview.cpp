@@ -1844,6 +1844,9 @@ void KeyboardView::commit()
     case Kind::Shift:
         m_shift = m_shift == Shift::Off ? Shift::Once : m_shift == Shift::Once ? Shift::Lock : Shift::Off;
         m_autoShift = false;
+        // Shift cancels the orange key, once or locked: the owner wants letters (Android 1.4.5).
+        m_alt = Alt::Off;
+        m_lastAltTap = NEVER;
         break;
     // Tap: the next key types its printed alternate. Double tap: locked on. Tap
     // while on: off again. The same rhythm as shift, as on the Pre.

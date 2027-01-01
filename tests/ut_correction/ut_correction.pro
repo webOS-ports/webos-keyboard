@@ -6,6 +6,7 @@ INCLUDEPATH += $$PWD/../../src/lib/logic
 SOURCES += \
     ut_correction.cpp \
     $$PWD/../../src/lib/logic/correction.cpp \
+    $$PWD/../../src/lib/logic/correctiondata.cpp \
     $$PWD/../../src/lib/logic/wordcounts.cpp
 
 LIBS += -lsqlite3

@@ -12,6 +12,7 @@ SOURCES += \
     $$PWD/../../src/view/abstracttexteditor.cpp \
     $$PWD/../../src/lib/logic/abstractwordengine.cpp \
     $$PWD/../../src/lib/logic/correction.cpp \
+    $$PWD/../../src/lib/logic/correctiondata.cpp \
     $$PWD/../../src/lib/logic/wordcounts.cpp \
     $$PWD/../../src/lib/logic/wordengine.cpp \
     $$PWD/../../src/lib/models/area.cpp \

@@ -32,6 +32,7 @@
 
 #include "abstracttexteditor.h"
 #include "logic/abstractlanguagefeatures.h"
+#include "logic/correctiondata.h"
 #include "logic/languageplugininterface.h"
 #include "logic/wordengine.h"
 #include "models/key.h"
@@ -180,6 +181,15 @@ class TestWordEngine : public QObject
     }
 
 private Q_SLOTS:
+    // The languages' data as the repository has it; on a device, as installed.
+    void initTestCase()
+    {
+        const QString source = QStringLiteral(LUNEOS_KEYBOARD_CORRECTION_SOURCE);
+        Logic::CorrectionData::setDirectory(QDir(source).exists()
+                                         ? source : QStringLiteral("/usr/share/maliit/plugins/org/luneos/correction"));
+        QVERIFY2(!Logic::CorrectionData::of(QStringLiteral("en")).isEmpty(), qPrintable(Logic::CorrectionData::directory()));
+    }
+
     // ---- The checker follows either setting ----
 
     void checkerLoaded_data()
@@ -417,6 +427,32 @@ private Q_SLOTS:
         text.setPreedit(QStringLiteral("cant"));
         engine.computeCandidates(&text);
         QCOMPARE(text.primaryCandidate(), QStringLiteral("can't"));
+    }
+
+    // The text before the word tells "ill" from "I'll" (Android 1.4.5), and a
+    // letter on its own is "a" but where the owner added it.
+    void correctsByTheWordBefore()
+    {
+        FakePlugin plugin;
+        plugin.dictionary = { QStringLiteral("ill"), QStringLiteral("s"), QStringLiteral("a") };
+        Engine engine(&plugin);
+        engine.setEnabled(true);
+        engine.setWordPredictionEnabled(true);
+        apply(&engine, nullptr, Settings{ true, true });
+        const auto primary = [&](const char *left, const char *word) {
+            Model::Text text;
+            text.setSurrounding(QString::fromLatin1(left));
+            text.setSurroundingOffset(uint(qstrlen(left)));
+            text.setPreedit(QString::fromLatin1(word));
+            engine.computeCandidates(&text);
+            return text.primaryCandidate();
+        };
+        QCOMPARE(primary("I think ", "ill"), QStringLiteral("I'll"));
+        QVERIFY(primary("he was ", "ill") != QStringLiteral("I'll"));
+        QVERIFY(primary("", "ill") != QStringLiteral("I'll"));
+        QCOMPARE(primary("this is ", "s"), QStringLiteral("a"));
+        plugin.saved << QStringLiteral("s");
+        QVERIFY(primary("this is ", "s") != QStringLiteral("a"));
     }
 
     // A language whose plugin did not load leaves none, with prediction still

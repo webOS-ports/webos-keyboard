@@ -121,13 +121,16 @@ public:
     //! How common the plugin's words are (WordCounts), for autocorrect: read
     //! once a language's plugin is loaded, empty without its database.
     QHash<QString, int> counts;
+    //! And which of them follow which.
+    WordCounts::Pairs pairs;
     QString countsFolder;
     void loadCounts()
     {
         if (countsFolder == currentFolder) return;
         countsFolder = currentFolder;
-        counts = currentFolder.isEmpty() ? QHash<QString, int>()
-                                         : WordCounts::fromPresage(WordCounts::presageFile(currentFolder));
+        const QString file = currentFolder.isEmpty() ? QString() : WordCounts::presageFile(currentFolder);
+        counts = file.isEmpty() ? QHash<QString, int>() : WordCounts::fromPresage(file);
+        pairs.open(file);
     }
     //! The language typed in ("en"), for what space corrects a word to (Correction).
     QString language;
@@ -373,16 +376,21 @@ WordCandidateList WordEngine::fetchCandidates(Model::Text *text)
             asked.insert(w, out);
             return out;
         };
+        dictionary.owned = [d](const QString &w) {
+            return d->languagePlugin->spellCheckerUserWords().contains(w, Qt::CaseInsensitive);
+        };
         // Ranked by how common, the Android Pre Keyboard's way, when the language has counts.
         if (!d->counts.isEmpty()) {
             dictionary.score = [d](const QString &w) { return d->counts.value(w); };
+            dictionary.following = [d](const QString &w) { return d->pairs.following(w); };
             const QString family = d->language.left(2).toLower();
             if (family == QLatin1String("de"))
                 dictionary.rows = { QStringLiteral("qwertzuiop"), QStringLiteral("asdfghjkl"), QStringLiteral("yxcvbnm") };
             else if (family == QLatin1String("fr"))
                 dictionary.rows = { QStringLiteral("azertyuiop"), QStringLiteral("qsdfghjkl"), QStringLiteral("wxcvbnm") };
         }
-        const QString chosen = Correction::choose(preedit, d->language, dictionary, predictions);
+        const QString chosen = Correction::choose(preedit, d->language, dictionary, predictions,
+                                                  Correction::contextOf(text->surroundingLeft()));
         // A word the dictionary knows, that presage has nothing for and the
         // language nothing to change in, is left without a candidate, as before.
         if (!candidates.isEmpty() || !correct_spelling || chosen != preedit)

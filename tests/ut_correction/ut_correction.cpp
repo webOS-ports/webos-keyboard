@@ -17,10 +17,14 @@
  */
 
 #include "correction.h"
+#include "correctiondata.h"
 #include "hunspelldictionary.h"
 #include "wordcounts.h"
 
+#include <QBuffer>
+#include <QDir>
 #include <QHash>
+#include <QScopeGuard>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -28,6 +32,7 @@
 #include <sqlite3.h>
 
 using MaliitKeyboard::Logic::Correction;
+using MaliitKeyboard::Logic::CorrectionData;
 using MaliitKeyboard::Logic::hunspellDictionary;
 using MaliitKeyboard::Logic::hunspellDictionaries;
 namespace WordCounts = MaliitKeyboard::Logic::WordCounts;
@@ -45,6 +50,9 @@ struct FakeDictionary
     QHash<QString, QStringList> suggestions;
     //! Word counts' scores, as WordCounts gives them; empty for none.
     QHash<QString, int> scores;
+    //! What follows a word, as WordCounts::Pairs gives it.
+    QHash<QString, QStringList> next;
+    QSet<QString> owned;
 
     Correction::Dictionary dictionary() const
     {
@@ -52,6 +60,8 @@ struct FakeDictionary
         d.spell = [this](const QString &w) { return words.contains(w); };
         d.suggest = [this](const QString &w) { return suggestions.value(w); };
         if (!scores.isEmpty()) d.score = [this](const QString &w) { return scores.value(w); };
+        if (!next.isEmpty()) d.following = [this](const QString &w) { return next.value(w); };
+        d.owned = [this](const QString &w) { return owned.contains(w); };
         return d;
     }
 };
@@ -63,6 +73,149 @@ class TestCorrection : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    // The languages' data as the repository has it; on a device, as installed.
+    void initTestCase()
+    {
+        const QString source = QStringLiteral(LUNEOS_KEYBOARD_CORRECTION_SOURCE);
+        CorrectionData::setDirectory(QDir(source).exists()
+                                         ? source : QStringLiteral("/usr/share/maliit/plugins/org/luneos/correction"));
+        QVERIFY2(!CorrectionData::of(QStringLiteral("en")).isEmpty(), qPrintable(CorrectionData::directory()));
+    }
+
+    // A language's file, and the lines of it that are not as they should be.
+    void dataFile()
+    {
+        QByteArray text = "# a comment\n"
+                          "dont\tdon't\t23\talways\n"
+                          "wont\twon't\t21\tunless\twas were\n"
+                          "ill\tI'll\t21\tafter\t<s>  think\n"
+                          "\n"
+                          "few\n"
+                          "nine\tni'ne\tmany\talways\n"
+                          "big\tbi'g\t99\talways\n"
+                          "odd\to'dd\t15\tsometimes\n"
+                          "bare\tba're\t15\tafter\n"
+                          "\tno'ne\t15\talways\n";
+        text += QByteArray(40000, 'x') + "\tx'x\t15\talways\n";
+        text += "Last\tla'st\t15\talways";
+        QBuffer in(&text);
+        QVERIFY(in.open(QIODevice::ReadOnly));
+        const CorrectionData data = CorrectionData::parse(in);
+        QCOMPARE(data.forms().size(), 4);
+        QVERIFY(!data.isEmpty());
+        QVERIFY(data.form(QStringLiteral("dont")));
+        QVERIFY(!data.form(QStringLiteral("big")));
+        QCOMPARE(data.form(QStringLiteral("ill"))->before, QSet<QString>({ "<s>", "think" }));
+
+        QCOMPARE(data.meant(QStringLiteral("dont"), QString()), QStringLiteral("don't"));
+        QCOMPARE(data.meant(QStringLiteral("dont"), QStringLiteral("was")), QStringLiteral("don't"));
+        QCOMPARE(data.meant(QStringLiteral("wont"), QString()), QStringLiteral("won't"));
+        QCOMPARE(data.meant(QStringLiteral("wont"), QStringLiteral("i")), QStringLiteral("won't"));
+        QCOMPARE(data.meant(QStringLiteral("wont"), QStringLiteral("was")), QString());
+        QCOMPARE(data.meant(QStringLiteral("ill"), QStringLiteral("think")), QStringLiteral("I'll"));
+        QCOMPARE(data.meant(QStringLiteral("ill"), QStringLiteral("<s>")), QStringLiteral("I'll"));
+        QCOMPARE(data.meant(QStringLiteral("ill"), QStringLiteral("was")), QString());
+        QCOMPARE(data.meant(QStringLiteral("ill"), QString()), QString());
+        QCOMPARE(data.meant(QStringLiteral("last"), QString()), QStringLiteral("la'st"));
+        QCOMPARE(data.meant(QStringLiteral("none"), QString()), QString());
+
+        QCOMPARE(data.score(QStringLiteral("DON'T")), 23);
+        QCOMPARE(data.score(QStringLiteral("I'll")), 21);
+        QCOMPARE(data.score(QStringLiteral("dont")), 0);
+
+        QBuffer nothing;
+        QVERIFY(nothing.open(QIODevice::ReadOnly));
+        QVERIFY(CorrectionData::parse(nothing).isEmpty());
+    }
+
+    // Each language has its own file, or none; and another language's words are its dictionary's.
+    void dataOfALanguage()
+    {
+        const QString repository = CorrectionData::directory();
+        // Whatever fails below, the tests after this one read the repository's again.
+        const auto restore = qScopeGuard([&repository] { CorrectionData::setDirectory(repository); });
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto write = [&dir](const char *name, const QByteArray &text) {
+            QFile f(dir.filePath(QString::fromLatin1(name)));
+            return f.open(QIODevice::WriteOnly) && f.write(text) == text.size();
+        };
+        QVERIFY(write("de.tsv", "habs\thab's\t16\talways\ngehts\tgeht's\t17\tafter\twie\n"
+                                "wars\twar's\t15\tunless\tes\n"));
+        QVERIFY(write("fr.tsv", "cest\tc'est\t23\talways\n"));
+        QVERIFY(write("EN.tsv", "dont\tdon't\t23\talways\n"));
+        CorrectionData::setDirectory(dir.path());
+        QCOMPARE(CorrectionData::directory(), dir.path());
+
+        QCOMPARE(CorrectionData::of(QStringLiteral("de")).forms().size(), 3);
+        QCOMPARE(&CorrectionData::of(QStringLiteral("de")), &CorrectionData::of(QStringLiteral("de")));
+        QVERIFY(CorrectionData::of(QStringLiteral("nl")).isEmpty());
+        // Only a language's two letters name a file.
+        for (const char *name : { "", "d", "deu", "EN", "..", "d/", "é1" })
+            QVERIFY2(CorrectionData::of(QString::fromUtf8(name)).isEmpty(), name);
+        // English without its file corrects no contraction, and nothing else changes.
+        QVERIFY(Correction::english(QStringLiteral("dont"), QStringLiteral("en")).isEmpty());
+        QCOMPARE(Correction::english(QStringLiteral("i"), QStringLiteral("en")), QStringLiteral("I"));
+
+        FakeDictionary fake;
+        fake.words = { "hab's", "geht's", "gehts", "war's", "c\u2019est", "Hab's" };
+        const auto german = [&fake](const char *typed, const char *context) {
+            return Correction::choose(QString::fromUtf8(typed), QStringLiteral("de_AT"), fake.dictionary(), {},
+                                      QString::fromUtf8(context));
+        };
+        QCOMPARE(german("habs", ""), QStringLiteral("hab's"));
+        QCOMPARE(german("Habs", "<s>"), QStringLiteral("Hab's"));
+        // A word of its own too: only after the word that says so.
+        QCOMPARE(german("gehts", "wie"), QStringLiteral("geht's"));
+        QCOMPARE(german("gehts", "es"), QStringLiteral("gehts"));
+        QCOMPARE(german("gehts", ""), QStringLiteral("gehts"));
+        QCOMPARE(german("wars", "das"), QStringLiteral("war's"));
+        QCOMPARE(german("wars", "es"), QStringLiteral("wars"));
+        // Not a word the owner added, nor one typed in capitals of its own.
+        fake.owned.insert(QStringLiteral("habs"));
+        QCOMPARE(german("habs", ""), QStringLiteral("habs"));
+        fake.owned.clear();
+        QCOMPARE(german("haBs", ""), QStringLiteral("haBs"));
+        // Nor one the dictionary doesn't write that way.
+        fake.words.remove(QStringLiteral("hab's"));
+        QCOMPARE(german("habs", ""), QStringLiteral("habs"));
+        // With the apostrophe the dictionary has it with.
+        QCOMPARE(Correction::choose(QStringLiteral("cest"), QStringLiteral("fr"), fake.dictionary(), {}),
+                 QStringLiteral("c\u2019est"));
+        fake.words = { "c'est", "C'est" };
+        QCOMPARE(Correction::choose(QStringLiteral("Cest"), QStringLiteral("fr"), fake.dictionary(), {}),
+                 QStringLiteral("C'est"));
+
+        CorrectionData::setDirectory(repository);
+        QCOMPARE(Correction::english(QStringLiteral("dont"), QStringLiteral("en")), QStringLiteral("don't"));
+    }
+
+    // The files of the repository: every line of them is one that is read.
+    void repositoryData()
+    {
+        const QDir dir(CorrectionData::directory());
+        const QStringList files = dir.entryList({ QStringLiteral("*.tsv") }, QDir::Files);
+        QVERIFY(files.contains(QStringLiteral("en.tsv")));
+        for (const QString &name : files) {
+            QFile file(dir.filePath(name));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            int lines = 0;
+            while (!file.atEnd()) {
+                const QByteArray line = file.readLine();
+                if (!line.startsWith('#') && !line.trimmed().isEmpty()) ++lines;
+            }
+            const CorrectionData &data = CorrectionData::of(name.left(2));
+            QVERIFY2(lines > 0 && data.forms().size() == lines, qPrintable(name));
+            for (auto it = data.forms().cbegin(); it != data.forms().cend(); ++it) {
+                // What is typed for a word is the word without its apostrophes.
+                QString bare = it->written.toLower();
+                bare.remove(QLatin1Char('\''));
+                QVERIFY2(it.key() == bare, qPrintable(name + QLatin1Char(' ') + it.key()));
+                QVERIFY2(it->score >= 10, qPrintable(it.key()));
+            }
+        }
+    }
+
     // Which dictionary a language is spelled with, by country.
     void dictionaryForCountry_data()
     {
@@ -326,6 +479,7 @@ private Q_SLOTS:
         QTest::newRow("hte") << "hte" << QStringList{ "the", "ht", "he", "hate" } << "the";
         QTest::newRow("ofthe") << "ofthe" << QStringList{ "of the", "oft he", "often" } << "of the";
         QTest::newRow("alot") << "alot" << QStringList{ "a lot", "alto", "allot" } << "a lot";
+        QTest::newRow("thewidget: a word not counted") << "thewidget" << QStringList{ "the widget" } << "the widget";
         QTest::newRow("no part word") << "xauto" << QStringList{ "-auto", "Xanto" } << "Xanto";
         QTest::newRow("nothing") << "xyzzq" << QStringList() << "xyzzq";
     }
@@ -346,6 +500,175 @@ private Q_SLOTS:
         for (const auto &c : counts)
             if (c.second > 0) fake.scores.insert(QString::fromLatin1(c.first), WordCounts::score(c.second, 3947));
         QTEST(Correction::choose(typed, QStringLiteral("en"), fake.dictionary(), {}), "expected");
+    }
+
+    /*
+     * Android 1.4.5's: what the checker doesn't think of, and what the word
+     * before says. Counts and pairs are the mako's database_en.db's;
+     * suggestions hunspell's en_US for these typos.
+     */
+    void smarter_data()
+    {
+        QTest::addColumn<QString>("typed");
+        QTest::addColumn<QString>("context");
+        QTest::addColumn<QStringList>("suggested");
+        QTest::addColumn<QString>("expected");
+        const QStringList none;
+        const auto row = [&](const char *typed, const char *context, const QStringList &suggested, const char *expected) {
+            QTest::newRow(qPrintable(QStringLiteral("%1 after '%2'").arg(typed, context)))
+                << QString::fromLatin1(typed) << QString::fromLatin1(context) << suggested << QString::fromLatin1(expected);
+        };
+        // A letter that is no word is the one beside it; not shorthand, nor one near none.
+        row("s", "is", none, "a");
+        row("S", "<s>", none, "A");
+        row("o", "", none, "I");
+        row("a", "", none, "a");
+        row("u", "", none, "u");
+        row("k", "", none, "k");
+        row("b", "plan", none, "b");
+        // A slip in a contraction, but a word stays the word.
+        row("csnt", "", { "cent", "cant" }, "can't");
+        row("wpuldnt", "", { "wouldn't" }, "wouldn't");
+        row("om", "", { "mo", "on" }, "on");
+        // A name's possessive; not a plural.
+        row("mandys", "", { "mandamus" }, "Mandy's");
+        row("dogs", "", none, "dogs");
+        // Two keys off, only when nothing is one off.
+        row("glsf", "", { "glassful" }, "glad");
+        // Run together: with a slip, and three words.
+        row("theynare", "", { "they're" }, "they are");
+        row("thatsycks", "", { "hatchecks" }, "that sucks");
+        row("seeyounsoon", "", { "counselor" }, "see you soon");
+        row("idontknow", "", { "idolization" }, "I don't know");
+        row("imgoingnhome", "", { "homecoming" }, "I'm going home");
+        row("alot", "", { "allot", "a lot", "alto" }, "a lot");
+        row("toon", "", { "too", "ton" }, "too");
+        // A rare word where the word before wants a common one; the owner's own is left.
+        row("dint", "i", none, "don't");
+        row("Dint", "i", none, "Don't");
+        row("dint", "by", none, "dint");
+        row("dint", "<s>", none, "dint");
+        row("dint", "", none, "dint");
+        row("hist", "i", none, "hist");
+        // With a number in it, no word.
+        row("5hi", "", { "hi" }, "5hi");
+        // Words that are contractions too.
+        row("ill", "think", none, "I'll");
+        row("ill", "was", none, "ill");
+        row("its", "of", none, "its");
+        row("wrll", "hope", { "well" }, "we'll");
+        row("wrll", "", { "well" }, "well");
+        row("lets", "<s>", none, "let's");
+        row("lets", "he", none, "lets");
+        row("id", "<s>", none, "I'd");
+        row("id", "the", none, "id");
+        row("id", "", none, "id");
+        // A contraction that is a word too only where it is one.
+        row("wont", "i", none, "won't");
+        row("wont", "", none, "won't");
+        row("wont", "was", none, "wont");
+        row("Wont", "was", none, "Wont");
+        // A slip is not looked for in a contraction that is a word too: "hell" is nearer than "he'll".
+        row("hwll", "", { "hell" }, "hell");
+        // A word with an apostrophe that the language's data lacks: a possessive as its noun, or as a rare word.
+        row("dogz", "", { "dog's" }, "dog's");
+        row("newr", "", { "ne'er" }, "ne'er");
+    }
+
+    void smarter()
+    {
+        QFETCH(QString, typed);
+        QFETCH(QString, context);
+        QFETCH(QStringList, suggested);
+        FakeDictionary fake;
+        fake.suggestions.insert(typed, suggested);
+        const QList<QPair<const char *, int>> counts = {
+            { "the", 3947 }, { "i", 1694 }, { "a", 1730 }, { "you", 1515 }, { "that", 900 }, { "on", 330 }, { "to", 2100 },
+            { "they", 270 }, { "are", 400 }, { "see", 125 }, { "soon", 20 }, { "home", 28 }, { "going", 87 },
+            { "know", 177 }, { "glad", 17 }, { "too", 90 }, { "lot", 60 }, { "well", 67 }, { "ill", 6 }, { "its", 100 },
+            { "of", 1800 }, { "his", 900 },
+        };
+        for (const auto &c : counts) {
+            fake.scores.insert(QString::fromLatin1(c.first), WordCounts::score(c.second, 3947));
+            fake.words.insert(QString::fromLatin1(c.first));
+        }
+        for (const char *w : { "I", "s", "o", "u", "k", "b", "S", "dint", "Dint", "hist", "dogs", "sucks", "Mandy", "lets", "id", "wont",
+                               "Wont", "hell" })
+            fake.words.insert(QString::fromLatin1(w));
+        fake.owned.insert(QStringLiteral("hist"));
+        fake.next = {
+            { "i", { "am", "have", "don", "was", "his" } }, { "by", { "the", "a", "which" } }, { "t", { "know" } },
+            { "they", { "are", "were" } }, { "see", { "the", "you" } }, { "am", { "not", "going" } },
+        };
+        QTEST(Correction::choose(typed, QStringLiteral("en"), fake.dictionary(), {}, context), "expected");
+    }
+
+    // One-letter words in other languages: "y" and "à" are French, "s" is not.
+    void loneLettersElsewhere()
+    {
+        FakeDictionary fake;
+        for (QChar c : QStringLiteral("abcdefghijklmnopqrstuvwxyzà")) fake.words.insert(QString(c));
+        const auto choose = [&](const char *w, const char *lang) {
+            return Correction::choose(QString::fromUtf8(w), QString::fromLatin1(lang), fake.dictionary(), {});
+        };
+        QCOMPARE(choose("s", "fr"), QStringLiteral("a"));
+        QCOMPARE(choose("y", "fr"), QStringLiteral("y"));
+        QCOMPARE(choose("à", "fr"), QStringLiteral("à"));
+        QCOMPARE(choose("s", "de"), QStringLiteral("s"));
+        QCOMPARE(choose("s", "cs"), QStringLiteral("s"));
+        QCOMPARE(choose("s", "ru"), QStringLiteral("s"));
+    }
+
+    void contextOf_data()
+    {
+        QTest::addColumn<QString>("left");
+        QTest::addColumn<QString>("context");
+        QTest::newRow("a word") << "Now I " << "i";
+        QTest::newRow("a sentence's start") << "It is. " << "<s>";
+        QTest::newRow("a new line") << "It is\n" << "<s>";
+        QTest::newRow("a comma") << "well, " << "<,>";
+        // Nothing may be a field that doesn't tell.
+        QTest::newRow("nothing") << "" << "";
+        QTest::newRow("spaces") << "  " << "";
+        QTest::newRow("a number") << "in 1984 " << "";
+        QTest::newRow("joined") << "un-" << "";
+        QTest::newRow("in a word") << "un" << "";
+        QTest::newRow("part of a link") << "a/b " << "";
+        QTest::newRow("in quotes") << "said \"I " << "i";
+        // As presage has them.
+        QTest::newRow("a contraction") << "I don't " << "t";
+        QTest::newRow("I'm") << "and I'm " << "am";
+        QTest::newRow("an elision") << "l\u2019homme " << "homme";
+    }
+
+    void contextOf()
+    {
+        QFETCH(QString, left);
+        QTEST(Correction::contextOf(left), "context");
+    }
+
+    // The pairs, from a presage database: the commonest first, none seen only once.
+    void pairsFromPresage()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(QStringLiteral("pairs.db"));
+        sqlite3 *db = nullptr;
+        QCOMPARE(sqlite3_open(file.toUtf8().constData(), &db), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(db, "CREATE TABLE _2_gram (word_1 TEXT, word TEXT, count INTEGER, UNIQUE(word_1, word));"
+                                  "INSERT INTO _2_gram VALUES ('i','was',54), ('i','am',227), ('i','ran',1), ('by','the',61),"
+                                  "('i','b',9), ('i','c',8), ('i','d',7), ('i','e',6);",
+                              nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite3_close(db);
+        WordCounts::Pairs pairs;
+        QVERIFY(pairs.following(QStringLiteral("i")).isEmpty());
+        pairs.open(file);
+        QCOMPARE(pairs.following(QStringLiteral("i")), QStringList({ "am", "was", "b", "c", "d" }));
+        QCOMPARE(pairs.following(QStringLiteral("by")), QStringList({ "the" }));
+        QCOMPARE(pairs.following(QStringLiteral("i")).size(), 5);
+        QVERIFY(pairs.following(QStringLiteral("zzz")).isEmpty());
+        pairs.open(QString());
+        QVERIFY(pairs.following(QStringLiteral("i")).isEmpty());
     }
 
     // The counts, from a presage database: lower case, the commonest 25.

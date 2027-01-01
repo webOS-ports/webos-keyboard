@@ -16,9 +16,13 @@ BlackBerry KEY2 — are not on the desk of whoever is changing it.
 ## Building and running
 
 The tests compile the sources they cover straight into each binary rather than
-linking the plugin. That means the suite needs **nothing but Qt** — no Maliit,
+linking the plugin. That means the suite needs **nothing but Qt and SQLite** — no Maliit,
 no presage, no hunspell, no LunaNext — so it runs on a plain developer machine
 and in CI without a LuneOS sysroot.
+
+SQLite is for `ut_correction`, `ut_prekeyboard` and `ut_wordengine`, which
+read presage's word counts with it and need `sqlite3.h` and the library
+(`libsqlite3-dev` on Debian and Ubuntu).
 
 With sanitizers on:
 

@@ -45,3 +45,30 @@ Two normalisations are applied that `text2ngram` will not do for you:
   word: the Arabic question mark was leaving `الكتاب؟` as a 1-gram distinct
   from `الكتاب`. Curly quotes, en/em dashes, ellipsis and the Arabic comma,
   semicolon and full stop are affected the same way.
+
+## Autocorrect's words with an apostrophe
+
+`data/correction/<lang>.tsv` is what autocorrect knows of the words a language
+writes with an apostrophe, for when one is typed without: `dont` is `don't`,
+`cest` is `c'est`, `fotos` is `foto's`, `пять` is `п'ять`; and for the ones that
+are words of their own without it, the words they follow when the apostrophe is
+meant (`I think ill` is `I'll`, `was ill` stays). presage's databases cannot
+say: its tokenizer splits a word at the apostrophe, so they have `don` and `t`.
+
+| Languages | Source | Licence |
+|---|---|---|
+| de, en, fr, it, nl, pt, uk | [Tatoeba](https://tatoeba.org) per-language sentence exports, all of each | CC BY 2.0 FR |
+
+No line of them is written by hand. `tools/build_correction.py` counts the
+sentences and decides by the counts alone which words are in, and by which
+rule; its header has the rules and the thresholds. To regenerate, download the
+exports (`deu eng fra ita nld por ukr`, and the other languages' to see that
+they still have no such words) into one folder and run
+
+    python3 tools/build_correction.py --all <folder> --output-dir data/correction
+
+then `python3 -I tools/test_build_correction.py` and the `ut_correction` test,
+which reads every file. The exports grow by the week, so a few lines move each
+time. A language with no file (Tatoeba's sentences have no such words for cs,
+da, es, fi, hu, no, pl, ru, sv) has none of this; Arabic and Hebrew are left out
+on purpose, see the tool.

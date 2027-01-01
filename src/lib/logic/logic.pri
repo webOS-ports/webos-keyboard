@@ -10,6 +10,7 @@ HEADERS += \
     logic/hunspelldictionary.h \
     logic/userwords.h \
     logic/correction.h \
+    logic/correctiondata.h \
     logic/wordcounts.h \
     logic/abstractlanguagefeatures.h \
     logic/eventhandler.h \
@@ -23,6 +24,7 @@ SOURCES += \
     logic/abstractwordengine.cpp \
     logic/wordengine.cpp \
     logic/correction.cpp \
+    logic/correctiondata.cpp \
     logic/wordcounts.cpp \
     logic/eventhandler.cpp \
 
