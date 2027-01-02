@@ -10,6 +10,7 @@ SUBDIRS = \
     ut_klipy \
     ut_panelstate \
     ut_periodhold \
+    ut_preeditspan \
     ut_prekeyboard \
     ut_symbolpage \
     ut_t9multitap \

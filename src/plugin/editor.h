@@ -64,6 +64,9 @@ public:
     //! out from under text the editor still holds.
     Q_SLOT void commit();
 
+    //! The application was sent this much text, or (negative) told to delete it.
+    Q_SIGNAL void textSent(int change);
+
 private:
     //! \reimp
     void sendPreeditString(const QString &preedit,

@@ -149,6 +149,10 @@ InputMethod::InputMethod(MAbstractInputMethodHost *host)
         const bool ok = d->host->surroundingText(text, position);
         updateSpellingSuggestions(ok ? text : QString(), ok ? position : -1);
     });
+    connect(&d->editor, &Editor::textSent, this, [this](int change) {
+        Q_D(InputMethod);
+        d->preeditSpan.sent(change, d->clock.elapsed());
+    });
     connect(&d->editor, &AbstractTextEditor::autoCorrected, this,
             [this](const QString &original, const QString &corrected, const QString &left) {
         Q_D(InputMethod);
@@ -375,6 +379,7 @@ void InputMethod::commitEmoji(const QString &emoji)
 
     // Straight to the application, through the host: the editor's own commit
     // path is private to it, and there is nothing here to correct or predict.
+    d->preeditSpan.sent(int(emoji.length()), d->clock.elapsed());
     inputMethodHost()->sendCommitString(emoji);
 }
 
@@ -773,7 +778,6 @@ void InputMethod::holdT9()
         qCInfo(lcKeys, "t9: held, '%s'", qPrintable(text));
         d->editor.replacePreedit(text);
         d->editor.commit();
-        d->preeditCommitted(int(text.length()));
         return;
     }
 
@@ -801,7 +805,6 @@ void InputMethod::holdT9()
     } else {
         d->editor.replacePreedit(before + text);
         d->editor.commit();
-        d->preeditCommitted(int((before + text).length()));
     }
 }
 
@@ -928,10 +931,8 @@ void InputMethod::t9TogglePredictive()
     }
 
     if (d->t9Predictive.active()) {
-        const int length = int(d->editor.text()->preedit().length());
         d->resetT9();
         d->editor.commit();
-        d->preeditCommitted(length);
     }
     finalizeT9();
     d->t9PredictiveOff = !d->t9PredictiveOff;
@@ -1048,7 +1049,6 @@ int InputMethod::t9PredictiveKey(QEvent::Type keyType, Qt::Key keyCode)
                 qCInfo(lcKeys, "t9: '%s' and a space", qPrintable(text));
                 // The word as chosen: the language's appendix (a space) after it.
                 d->editor.replaceAndCommitPreedit(text);
-                d->preeditCommitted(-1);
             } else {
                 Key space;
                 space.setAction(Key::ActionSpace);
@@ -1116,7 +1116,6 @@ int InputMethod::t9PredictiveKey(QEvent::Type keyType, Qt::Key keyCode)
         qCInfo(lcKeys, "t9: '%s' as it is", qPrintable(text));
         d->resetT9();
         d->editor.commit();
-        d->preeditCommitted(int(text.length()));
     }
     return -1;
 }
@@ -1957,36 +1956,26 @@ void InputMethod::update()
         // The application tells us where its cursor is, but never that it
         // moved it, and not every client sends an input context reset when
         // the user taps somewhere else in the field. While we hold a preedit
-        // the cursor belongs inside it: clients that leave the preedit out of
-        // the surrounding text they report keep the cursor at its start,
-        // clients that count it in put the cursor at its end, and a backspace
-        // walks back through it -- so anywhere in [anchor, anchor + length]
-        // is us. Outside that span the application moved the cursor away from
-        // text we still think we own, and the preedit has to go now: it is
-        // sent in full on every keystroke, so keeping it would paste the word
-        // typed here into wherever the cursor went.
+        // the cursor belongs inside it, give or take what was sent and not
+        // yet answered (PreeditSpan). Outside that span the application moved
+        // the cursor away from text we still think we own, and the preedit has
+        // to go now: it is sent in full on every keystroke, so keeping it
+        // would paste the word typed here into wherever the cursor went.
         const int preeditLength = d->editor.text()->preedit().length();
 
-        // Text the keypad committed in front of the preedit widens that span
-        // until the application's cursor is seen past it (preeditCommitted()).
-        const int committed = d->preeditCommittedLength;
-
-        if (preeditLength < 1 || d->preeditCursorAnchor < 0) {
-            d->preeditCursorAnchor = position;
-            d->preeditCommittedLength = 0;
-        } else if (position < d->preeditCursorAnchor
-                   || position > d->preeditCursorAnchor + committed + preeditLength) {
+        if (!d->preeditSpan.cursorAt(position, preeditLength, d->clock.elapsed())) {
             qCInfo(lcKeys, "preedit dropped: cursor %d outside [%d, %d]",
-                   position, d->preeditCursorAnchor,
-                   d->preeditCursorAnchor + committed + preeditLength);
+                   position, d->preeditSpan.first(), d->preeditSpan.last(preeditLength));
             d->dropPreedit();
-        } else if (committed > 0 && position >= d->preeditCursorAnchor + committed) {
-            d->preeditCursorAnchor += committed;
-            d->preeditCommittedLength = 0;
+            d->preeditSpan.cursorAt(position, 0, d->clock.elapsed());
         }
 
-        d->editor.text()->setSurrounding(text);
-        d->editor.text()->setSurroundingOffset(position);
+        // Not by an answer from before the last word went in: the field looked
+        // empty again, and "this is" typed fast became "This Is".
+        if (d->preeditSpan.textAnswered()) {
+            d->editor.text()->setSurrounding(text);
+            d->editor.text()->setSurroundingOffset(position);
+        }
         d->editor.surroundingTextUpdated();
     }
 

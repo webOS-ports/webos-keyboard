@@ -58,6 +58,7 @@ HEADERS += \
     keyboardlogging.h \
     panelstate.h \
     keypairing.h \
+    preeditspan.h \
     periodhold.h \
     t9multitap.h \
     t9predictive.h \
