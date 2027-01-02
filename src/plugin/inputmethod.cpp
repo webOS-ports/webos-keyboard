@@ -1670,6 +1670,13 @@ void InputMethod::updateAutoCaps()
     // that settles it before the fallback below gets a say.
     bool lowercaseValid = true;
     const bool lowercase = d->host->lowercasePreferred(lowercaseValid);
+
+    // A password the page shows as it is typed is a text field to the browser,
+    // which says it takes capitals as any other; that it is still a password
+    // comes as hidden text.
+    bool hiddenValid = false;
+    const bool hidden = d->host->hiddenText(hiddenValid) && hiddenValid;
+
     if (lowercaseValid && lowercase) {
         qCInfo(lcKeys, "autocaps: field prefers lowercase -> off");
         autocap = false;
@@ -1680,11 +1687,9 @@ void InputMethod::updateAutoCaps()
     // application - which is most of what runs here. Where the host has no
     // opinion, decide from the field itself: free text (tested above) and not a
     // password. The user setting still gates all of it.
-    else if (!autocap) {
-        bool hiddenValid = true;
-        const bool hidden = d->host->hiddenText(hiddenValid);
+    else if (!autocap || hidden) {
         autocap = !hidden;
-        qCInfo(lcKeys, "autocaps: host gave no hint (valid=%d); hidden=%d -> %d",
+        qCInfo(lcKeys, "autocaps: host gave no hint (valid=%d) or hidden text; hidden=%d -> %d",
                int(valid), int(hidden), int(autocap));
     }
     enabled &= autocap;
