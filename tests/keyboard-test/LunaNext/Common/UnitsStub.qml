@@ -29,11 +29,18 @@ QtObject {
 
     property int _DEFAULT_GRID_UNIT_PX: 8;
 
+    /* Both read Settings.gridUnit, not only the copy StorageStub.js keeps of it:
+       that copy is a plain variable, so a binding that went through it alone was
+       never evaluated again when --env or the profile list changed the device.
+       The keyboard then kept the grid unit of the profile it started with, on a
+       screen the size of the new one. */
     function dp(value) {
+        Storage.gridUnit = Settings.gridUnit;
         return Storage.dp(value);
     }
 
     function gu(value) {
+        Storage.gridUnit = Settings.gridUnit;
         return Storage.gu(value);
     }
 }

@@ -49,8 +49,9 @@ enabled** checkbox toggles that so both cases can be compared.
 ## Options
 
     --env <index>       device profile from SettingsStub.testEnvs:
-                        0 mako, 1 a500, 2 gnexus, 3 grouper,
-                        4 tenderloin (the TouchPad - the reference, default)
+                        0 mako, 1 a500, 2 gnexus, 3 grouper, 4 q25,
+                        5 tenderloin (the TouchPad - the reference, default),
+                        6 tenderloin-portrait, 7 dense-tablet (2048x1536, gu 18)
     --size <XS|S|M|L>   keyboard size
     --lang <code>       active language, e.g. de, ru, uk
     --layout <name>     alternative layout, e.g. Dvorak or Thumb
@@ -58,6 +59,9 @@ enabled** checkbox toggles that so both cases can be compared.
     --languages <list>  comma-separated; more than one shows the language key,
                         which splits the symbol key from 2 units to 1 + 1
     --grab <file>       render one frame to a PNG and exit
+    --tap <x,y>         with --grab: tap that point of the window first
+    --hold <x,y[,ms]>      with --grab: keep a finger down at that point of the
+                        window, to catch a magnifier or an extended-keys popup
 
 `--grab` works headless, which makes layout changes reviewable without a device:
 

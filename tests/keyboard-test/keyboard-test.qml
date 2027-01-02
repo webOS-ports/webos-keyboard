@@ -46,7 +46,7 @@ Rectangle {
 
     /*! Defaults if nothing is passed on the command line: the TouchPad profile,
         English, size M, the plain qwerty layout. */
-    readonly property int defaultEnv: 4   // tenderloin - 1024x768, gridUnit 10
+    readonly property int defaultEnv: 5   // tenderloin - 1024x768, gridUnit 10
 
     Component.onCompleted: {
         Settings.currentTestEnv = stubs.startEnv >= 0 ? stubs.startEnv : defaultEnv;
