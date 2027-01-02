@@ -36,6 +36,7 @@
 #include <QCommandLineParser>
 #include <QDebug>
 #include <QImage>
+#include <QMouseEvent>
 #include <QTimer>
 
 namespace {
@@ -71,7 +72,8 @@ int main(int argc, char *argv[])
         QStringLiteral("env"),
         QStringLiteral("Device profile index from SettingsStub.testEnvs: 0 mako, "
                        "1 a500, 2 gnexus, 3 grouper, 4 q25, 5 tenderloin (the "
-                       "TouchPad, and the default)."),
+                       "TouchPad, and the default), 6 tenderloin-portrait, "
+                       "7 dense-tablet."),
         QStringLiteral("index"));
     parser.addOption(envOption);
     const QCommandLineOption sizeOption(
@@ -109,6 +111,21 @@ int main(int argc, char *argv[])
         QStringLiteral("Label the application asks for on Return, e.g. Go or Search."),
         QStringLiteral("text"));
     parser.addOption(enterOption);
+    const QCommandLineOption holdOption(
+        QStringLiteral("hold"),
+        QStringLiteral("With --grab: press at <x,y> in the window and keep the "
+                       "finger down while the frame is taken, so a key's "
+                       "magnifier or its extended-keys popup is in the picture. "
+                       "ms is how long the finger has been down by then, 1500 "
+                       "unless given; under 350 catches the magnifier."),
+        QStringLiteral("x,y[,ms]"));
+    parser.addOption(holdOption);
+    const QCommandLineOption tapOption(
+        QStringLiteral("tap"),
+        QStringLiteral("With --grab: tap at <x,y> in the window a second before "
+                       "the frame is taken, to catch what a key opens."),
+        QStringLiteral("x,y"));
+    parser.addOption(tapOption);
     parser.process(app);
 
     const QString here = QStringLiteral(KEYBOARD_TEST_DIR);
@@ -135,8 +152,17 @@ int main(int argc, char *argv[])
     }
     view.engine()->rootContext()->setContextProperty(QStringLiteral("stubs"), stubRoot);
 
-    if (parser.isSet(envOption))
+    if (parser.isSet(envOption)) {
         stubRoot->setProperty("startEnv", parser.value(envOption).toInt());
+        // And on the Settings singleton itself, before anything is loaded:
+        // keyboard-test.qml only gets to set it once its children exist, and by
+        // then the keyboard had picked its layout file for the default profile -
+        // a tablet - so a phone-only layout such as "Pre (Orange)" was reported
+        // missing and the stock one shown in its place.
+        if (QObject *settings = view.engine()->singletonInstance<QObject *>(
+                QStringLiteral("LunaNext.Common"), QStringLiteral("Settings")))
+            settings->setProperty("currentTestEnv", parser.value(envOption).toInt());
+    }
 
     QObject *const im = stubRoot->property("maliit_input_method").value<QObject *>();
     if (parser.isSet(sizeOption))
@@ -181,11 +207,37 @@ int main(int argc, char *argv[])
     view.resize(wantedW > 0 ? wantedW : 1024, wantedH > 0 ? wantedH : 800);
     view.show();
 
+    if (parser.isSet(holdOption)) {
+        const QStringList xy = parser.value(holdOption).split(QLatin1Char(','));
+        const QPointF where(xy.value(0).toDouble(), xy.value(1).toDouble());
+        // After the show transition, and long enough before the grab for the
+        // hold timer (350ms, 750ms on the hide key) to have fired.
+        QTimer::singleShot(1000, &view, [&view, where]() {
+            QMouseEvent press(QEvent::MouseButtonPress, where, view.mapToGlobal(where),
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(&view, &press);
+        });
+    }
+
+    if (parser.isSet(tapOption)) {
+        const QStringList xy = parser.value(tapOption).split(QLatin1Char(','));
+        const QPointF where(xy.value(0).toDouble(), xy.value(1).toDouble());
+        QTimer::singleShot(500, &view, [&view, where]() {
+            QMouseEvent press(QEvent::MouseButtonPress, where, view.mapToGlobal(where),
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(&view, &press);
+            QMouseEvent release(QEvent::MouseButtonRelease, where, view.mapToGlobal(where),
+                                Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(&view, &release);
+        });
+    }
+
     if (parser.isSet(grabOption)) {
         const QString path = parser.value(grabOption);
         // Wait for the show transition in Keyboard.qml to finish: grabbing on the
         // second frame catches the keyboard still translated off the bottom.
-        QTimer::singleShot(1500, &view, [&view, path]() {
+        const int heldFor = parser.value(holdOption).section(QLatin1Char(','), 2, 2).toInt();
+        QTimer::singleShot(parser.isSet(holdOption) ? 1000 + (heldFor > 0 ? heldFor : 1500) : 1500, &view, [&view, path]() {
             const QImage image = view.grabWindow();
             if (image.isNull() || !image.save(path))
                 qCritical().noquote() << "could not write" << path;

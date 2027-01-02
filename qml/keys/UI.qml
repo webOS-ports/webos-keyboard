@@ -38,6 +38,10 @@ QtObject {
     signal showKeyboardSizeMenu(Item keyItem);
     signal showLanguagesMenu(Item keyItem);
     signal showAlternativeLayoutsMenu(Item keyItem);
+    //! The key beside the symbol key, held: this language's layouts and the other languages.
+    signal showLanguageKeyMenu(Item keyItem);
+    //! The same key, tapped.
+    signal showEmojiPanel();
     signal hideCurrentPopover();
 
     signal shiftedKeySent();
@@ -79,12 +83,42 @@ QtObject {
        Phone: scale the reference glyph by how our key height compares to the
        reference's, since the phone keyboard has no size setting to clamp against. */
     function __capped(gu) {
-        return Math.min(Units.gu(gu), Math.floor((keyHeightPx + 1) / 2));
+        /* drawKeyCap takes 4px off the bottom of the key before it measures it. */
+        return Math.min(Units.gu(gu), Math.floor((keyHeightPx - Units.gu(0.4) + 1) / 2));
     }
     function __scaled(px) {
         return keyHeightPx * px / DesignConstants.phoneRefKeyHeight;
     }
     readonly property bool __tablet: formFactor === "tablet"
+
+    /*! How much larger than its own pixels the tablet artwork is drawn. The key
+        backgrounds and the symbols on the function keys were drawn for the
+        TouchPad, where a grid unit is 10px; the reference never scaled them
+        because it only ever ran there. Everything else on the keyboard is sized in
+        grid units, so on a denser screen the artwork has to grow by the same
+        factor or the gaps between keys, their corners and their symbols all stay
+        TouchPad-sized on keys that did not. */
+    readonly property real artScale: __tablet ? Units.gu(1) / 10 : 1
+
+    /*! Scale for a symbol on a tablet's function key. */
+    readonly property real iconScale: artScale
+
+    /*! Pixels of the key artwork, per side, that hang over the key's own cell. */
+    readonly property real keyArtTrim: __tablet
+        ? DesignConstants.tabletKeyArtTrim[keyboardSizeChoices.indexOf(keyboardSizeChoice)]
+        : (keyboardSizeChoice === "XS" ? Units.gu(0.20) : -Units.gu(keyMargins))
+
+    /*! Height of the whole tablet panel, keys and the strip above them. */
+    readonly property real tabletPanelHeightPx: Math.floor(
+        DesignConstants.keyHeightRatio[keyboardSizeChoices.indexOf(keyboardSizeChoice)].ratio
+        * DesignConstants.tabletPanelHeight * Units.gu(1))
+
+    /*! m_keyboardTopPading: what the five key rows leave of that panel, 4 to 6px
+        on a TouchPad. Worked out from the standard rows rather than from the pad
+        on screen, so a layout with shorter rows - the thumb keyboard - keeps the
+        same strip above it and does not get the rest of the panel as well. */
+    readonly property real tabletTopMarginPx: Math.max(0,
+        tabletPanelHeightPx - keyHeightPx * (4 + topRowKeyHeightRatio))
 
     /* The Pre layouts print a big capital with its alternate beside it, so
        their glyph is capped by the key's width as well: the keyboard sizes
@@ -115,11 +149,34 @@ QtObject {
     /* drawKeyCap renders each glyph into an explicit box rather than centring it on
        a point, which is what keeps a comma off the "..." hint below it: box height is
        a third of the key once 4px is trimmed off the bottom, the alt box starts 10px
-       down from the top, and the primary box ends 10px above the trimmed bottom. */
+       down from the top, and the primary box ends 10px above the trimmed bottom.
+       dualPrimaryBottom is what puts our glyph where that puts theirs, measured
+       against the reference's own drawing: a Text centres its line box, drawText
+       the glyph's bounding rect, and the two differ by 3px at this size. */
     property real dualBoxHeight: (keyHeightPx - (__tablet ? Units.gu(0.4) : __scaled(4))) / 3;
     property real dualAltTop: __tablet ? Units.gu(1.0) : __scaled(10);
-    property real dualPrimaryBottom: __tablet ? Units.gu(1.4) : __scaled(14);
+    property real dualPrimaryBottom: __tablet ? Units.gu(1.7) : __scaled(14);
     property real singleGlyphOffset: __tablet ? -Units.gu(0.2) : -__scaled(2);
+    /* Side by side, the two boxes are moved down a pixel (location.adjust(4, 1, -5, 1)). */
+    property real dualHorizontalOffset: __tablet ? -Units.gu(0.1) : singleGlyphOffset;
+
+    /*! drawKeyCap puts the two glyphs of a key side by side, instead of one above
+        the other, once a third of the key is too short for them:
+        "if (twoVertical && height / 3 < fontSize - 2) twoHorizontal = true". */
+    readonly property bool dualForcedHorizontal: __tablet
+        && Math.floor((keyHeight * 10 - 4) / 3) < DesignConstants.tabletDualFontCap * 10 - 2   // in TouchPad pixels
+
+    /*! Distance of the primary and the alternate glyph from the middle of a key
+        that shows them side by side. The reference insets the key by 4px on the
+        left and 5px on the right, then gives each glyph half of what is left,
+        pushed centerOffset pixels away from its own edge: 1px on the number row,
+        2px on a key that was forced side by side. */
+    function dualPrimaryOffset(keyWidth, forced) {
+        return __tablet ? keyWidth * 0.25 - Units.gu(forced ? 0.475 : 0.375) : keyWidth * dualPrimaryFactor;
+    }
+    function dualAltOffset(keyWidth, forced) {
+        return __tablet ? -(keyWidth * 0.25 - Units.gu(forced ? 0.375 : 0.275)) : keyWidth * dualAltFactor;
+    }
     property real dualPrimaryFactor: 0.206;
     property real dualAltFactor: -0.217;
 
@@ -146,12 +203,22 @@ QtObject {
 
     /*! One half of a dual-label key. The half that is not currently active is the
         grey one, and font_size() renders it at 75% of the base size. */
-    function dualGlyphFontPx(text, active) {
+    function dualGlyphFontPx(text, active, horizontal, ownKeyHeight) {
         if (text && text.length > 1)
             return labelFontPx;
+        var base = dualFontPx;
+        /* The clamp to half the key height is against the key being drawn, and the
+           number row is shorter than the rows dualFontPx was clamped for. */
+        if (__tablet && ownKeyHeight > 0)
+            base = Math.min(base, Math.floor((ownKeyHeight - Units.gu(0.4) + 1) / 2));
+        /* "if (inLandscapeOrientation() == false) fontSize -= 1", side by side only */
+        if (horizontal && __tablet && !isLandscape)
+            base -= Units.gu(0.1);
         if (!active)
-            return Math.floor(dualFontPx * DesignConstants.dimmedGlyphPercent / 100);
-        return glyphFontPx(text, true);
+            return Math.floor(base * DesignConstants.dimmedGlyphPercent / 100);
+        if (text && text.length === 1 && boostedGlyphs.indexOf(text) >= 0)
+            return base + boostFontPx;
+        return base;
     }
 
     property color fontStyleColor: DesignConstants.fontStyleColor[styleKey];
@@ -216,7 +283,7 @@ QtObject {
     property string imageSpaceKey: formFactor === "tablet" ? imageWhiteKey : imageBlackKey;
     property string imageSpaceKeyPressed: formFactor === "tablet" ? imageWhiteKeyPressed : imageBlackKeyPressed;
 
-    property real top_margin: DesignConstants.top_margin;
+    property real top_margin: DesignConstants.top_margin;   // phone; the tablet fills tabletPanelHeightPx
     property real bottom_margin: DesignConstants.bottom_margin;
     property real wordribbonHeight: DesignConstants.wordribbonHeight;
 }

@@ -23,14 +23,55 @@ import keys 1.0
 ActionKey {
     id: actionKey
 
-    iconNormal: "language";
-    iconShifted: "language";
-    iconCapsLock: "language";
-
+    /* The reference's language key, as LunaCE has it: always there, one unit wide
+       beside a one-unit symbol key (TabletKeymap::updateLanguageKey), a tap opens
+       the emoji and holding it offers this language's layouts and the other
+       enabled languages. It draws a smiley in the function keys' label grey, three
+       quarters of the key's smaller side, where LunaCE greys an emoji image. */
     padding: 0
 
-    visible: maliit_input_method.enabledLanguages.length > 1 ? true : false
-    weight: visible ? 1 : 0
+    visible: true
+    weight: 1
+
+    Canvas {
+        id: face
+
+        readonly property real __keyHeight: actionKey.height - 4 * UI.artScale
+        width: Math.floor(Math.min(actionKey.width, __keyHeight) * 3 / 4)
+        height: width
+        anchors.centerIn: parent
+        anchors.horizontalCenterOffset: actionKey.artCenterOffset
+        anchors.verticalCenterOffset: -2 * UI.artScale
+
+        readonly property color ink: UI.greyColor
+        onInkChanged: requestPaint()
+        onWidthChanged: requestPaint()
+
+        onPaint: {
+            var ctx = getContext("2d");
+            var s = width, c = s / 2, line = Math.max(1.5, s * 0.07);
+            ctx.reset();
+            var dark = "#3c3c3c";   // the key under it, so the features read as cut out
+            // the face, filled: LunaCE's is the emoji image with its yellow turned to this grey
+            ctx.fillStyle = ink;
+            ctx.beginPath();
+            ctx.arc(c, c, c - 0.5, 0, 2 * Math.PI);
+            ctx.fill();
+            // the eyes
+            ctx.fillStyle = dark;
+            ctx.beginPath();
+            ctx.arc(c - s * 0.17, c - s * 0.12, s * 0.065, 0, 2 * Math.PI);
+            ctx.arc(c + s * 0.17, c - s * 0.12, s * 0.065, 0, 2 * Math.PI);
+            ctx.fill();
+            // the smile
+            ctx.strokeStyle = dark;
+            ctx.lineWidth = line;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.arc(c, c + s * 0.04, s * 0.27, Math.PI * 0.12, Math.PI * 0.88);
+            ctx.stroke();
+        }
+    }
 
     PressArea {
         anchors.fill: parent
@@ -39,12 +80,12 @@ ActionKey {
 
         onKeyReleased: {
             if( !isPressedAndHold ) {
-                UI.showLanguagesMenu(actionKey);
+                UI.showEmojiPanel();
             }
             isPressedAndHold = false;
         }
         onKeyPressedAndHold: {
-            UI.showAlternativeLayoutsMenu(actionKey);
+            UI.showLanguageKeyMenu(actionKey);
             isPressedAndHold = true;
         }
     }

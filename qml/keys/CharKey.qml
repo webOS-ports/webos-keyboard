@@ -133,6 +133,15 @@ Item {
         }
     }
 
+    /* keyboardToKeyZone() truncates a key's left and right edge to whole pixels,
+       where a weight of a row that does not divide evenly leaves ours between two.
+       The artwork, and what is drawn on it, goes where the reference puts it:
+       the same pixels, and not smeared across two of them. */
+    readonly property bool __snapArt: UI.formFactor === "tablet" && !thumbKeyboard
+    readonly property real __artWidth: __snapArt ? Math.floor(key.x + key.width) - Math.floor(key.x) : key.width
+    /*! How far the middle of the artwork is from the middle of the key. */
+    readonly property real artCenterOffset: __snapArt ? Math.floor(key.x) - key.x + (__artWidth - key.width) / 2 : 0
+
     BorderImage {
         id: buttonImage
         border {
@@ -141,9 +150,15 @@ Item {
             right:  UI.formFactor==="tablet" ? 11 : 23
             bottom: UI.formFactor==="tablet" ? 11 : 23
         }
-        anchors.centerIn: parent
-        anchors.fill: key
-        anchors.margins: thumbKeyboard ? Units.gu(-0.30) : UI.keyboardSizeChoice === "XS" ? Units.gu(-0.20) : Units.gu( UI.keyMargins );
+        /* Drawn at the artwork's own scale and then enlarged with everything else,
+           so the gap the artwork leaves around a key, and its corners, stay in
+           proportion on a screen denser than the TouchPad's. */
+        x: key.artCenterOffset + (key.width - width) / 2
+        y: (key.height - height) / 2
+        width: key.__artWidth / UI.artScale + 2 * __artGrow
+        height: key.height / UI.artScale + 2 * __artGrow
+        scale: UI.artScale
+        readonly property real __artGrow: thumbKeyboard ? Units.gu(0.30) / UI.artScale : UI.keyArtTrim
         source: key.pressed ? key.imgPressed : key.imgNormal
     }
 
@@ -246,7 +261,10 @@ Item {
         smooth: true
         // The Pre printed no hint for the long-press accents, so its layouts
         // show none either.
-        visible: (UI.formFactor === "tablet" || !noMagnifier) && !UI.preStyle
+        /* The tablet reference draws the hints only while an extended-keys popup
+           is open, on every key that has one ("if (m_extendedKeys &&
+           m_extendedKeysFrame.isValid())" in TabletKeyboard::paint). */
+        visible: (UI.formFactor === "tablet" ? UI.extendedKeysShown : !noMagnifier) && !UI.preStyle
                  && activeExtendedModel !== undefined
     }
 
@@ -258,7 +276,9 @@ Item {
         onKeyPressedAndHold: {
             if (activeExtendedModel != undefined) {
                 UI.showExtendedKeys(activeExtendedModel, key);
-                annotationLabel.visible = true
+                // An assignment would replace the binding above for good.
+                if (UI.formFactor !== "tablet")
+                    annotationLabel.visible = true
             }
         }
 

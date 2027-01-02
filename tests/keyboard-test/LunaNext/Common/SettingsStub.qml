@@ -77,6 +77,26 @@ QtObject {
             dpi:132
             tabletUi:true
         }
+        ListElement {
+            name: "tenderloin-portrait"
+            displayWidth:768
+            displayHeight:1024
+            gridUnit:10
+            dpi:132
+            tabletUi:true
+        }
+        ListElement {
+            // Not a device we ship for: a 2048x1536 panel at 320 ppi, with the
+            // grid unit the 1.44 mm rule gives for that density. It is here to
+            // show what the tablet artwork does on a screen denser than the
+            // TouchPad's, which none of the other tablet profiles does by much.
+            name: "dense-tablet"
+            displayWidth:2048
+            displayHeight:1536
+            gridUnit:18
+            dpi:320
+            tabletUi:true
+        }
     }
 
     property string currentTestEnvName: testEnvs.get(currentTestEnv).name;

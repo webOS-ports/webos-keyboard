@@ -52,6 +52,13 @@ Item {
 
     /* design */
     property bool useHorizontalLayout: false;
+    /* A key that normally stacks its two glyphs shows them side by side on a
+       keyboard too short to stack them. */
+    readonly property bool __sideBySide: useHorizontalLayout || (UI.dualForcedHorizontal && !thumbKeyboard)
+    readonly property bool __forced: !useHorizontalLayout
+    // Both glyphs centred in the key's height, rather than one above the other
+    readonly property bool __centred: __sideBySide || thumbKeyboard
+    readonly property real __centreOffset: thumbKeyboard ? UI.keyHeight / -2 : UI.dualHorizontalOffset
 
     property string imgNormal: UI.imageGreyKey
     property string imgPressed: UI.imageGreyKeyPressed
@@ -100,6 +107,15 @@ Item {
         }
     }
 
+    /* keyboardToKeyZone() truncates a key's left and right edge to whole pixels,
+       where a weight of a row that does not divide evenly leaves ours between two.
+       The artwork, and what is drawn on it, goes where the reference puts it:
+       the same pixels, and not smeared across two of them. */
+    readonly property bool __snapArt: UI.formFactor === "tablet" && !thumbKeyboard
+    readonly property real __artWidth: __snapArt ? Math.floor(key.x + key.width) - Math.floor(key.x) : key.width
+    /*! How far the middle of the artwork is from the middle of the key. */
+    readonly property real artCenterOffset: __snapArt ? Math.floor(key.x) - key.x + (__artWidth - key.width) / 2 : 0
+
     BorderImage {
         id: buttonImage
         border {
@@ -108,9 +124,15 @@ Item {
             right:  UI.formFactor==="tablet" ? 14 : 23
             bottom: UI.formFactor==="tablet" ? 17 : 23
         }
-        anchors.centerIn: parent
-        anchors.fill: key
-        anchors.margins: thumbKeyboard ? Units.gu(-0.30) : UI.keyboardSizeChoice === "XS" ? Units.gu(-0.20) : Units.gu( UI.keyMargins );
+        /* Drawn at the artwork's own scale and then enlarged with everything else,
+           so the gap the artwork leaves around a key, and its corners, stay in
+           proportion on a screen denser than the TouchPad's. */
+        x: key.artCenterOffset + (key.width - width) / 2
+        y: (key.height - height) / 2
+        width: key.__artWidth / UI.artScale + 2 * __artGrow
+        height: key.height / UI.artScale + 2 * __artGrow
+        scale: UI.artScale
+        readonly property real __artGrow: thumbKeyboard ? Units.gu(0.30) / UI.artScale : UI.keyArtTrim
         source: key.pressed ? key.imgPressed : key.imgNormal
     }
 
@@ -123,20 +145,18 @@ Item {
 
         anchors.horizontalCenter: buttonImage.horizontalCenter
         anchors.horizontalCenterOffset: thumbKeyboard ? UI.keyWidth / 14
-                                       : useHorizontalLayout ? key.width * UI.dualPrimaryFactor : 0
+                                       : __sideBySide ? UI.dualPrimaryOffset(key.width, __forced) : 0
 
-        anchors.verticalCenter: (useHorizontalLayout || thumbKeyboard) ? parent.verticalCenter
-                                                                       : undefined
-        anchors.verticalCenterOffset: thumbKeyboard ? UI.keyHeight / -2
-                                                    : UI.singleGlyphOffset
-        anchors.bottom: (useHorizontalLayout || thumbKeyboard) ? undefined : key.bottom
-        anchors.bottomMargin: UI.dualPrimaryBottom
-        height: (useHorizontalLayout || thumbKeyboard) ? undefined : UI.dualBoxHeight
+        /* The same anchor for every layout: the keyboard size turns __sideBySide on
+           and off, and changing anchors then leaves a wrong height behind. */
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: __centred ? __centreOffset
+                                                : (key.height - UI.dualBoxHeight) / 2 - UI.dualPrimaryBottom
         verticalAlignment: Text.AlignVCenter
 
         font.family: UI.fontFamily
         font.pixelSize: thumbKeyboard ? FontUtils.sizeToPixels(fontSize)
-                                      : UI.dualGlyphFontPx(text, __active)
+                                      : UI.dualGlyphFontPx(text, __active, __sideBySide, key.height)
         font.bold: UI.fontBold
         readonly property bool __active: UI.currentShiftState === "NORMAL"
         color: __active ? UI.fontColor : UI.annotationFontColor
@@ -154,20 +174,16 @@ Item {
 
         anchors.horizontalCenter: buttonImage.horizontalCenter
         anchors.horizontalCenterOffset: thumbKeyboard ? UI.keyWidth / -14
-                                       : useHorizontalLayout ? key.width * UI.dualAltFactor : 0
+                                       : __sideBySide ? UI.dualAltOffset(key.width, __forced) : 0
 
-        anchors.verticalCenter: (useHorizontalLayout || thumbKeyboard) ? parent.verticalCenter
-                                                                       : undefined
-        anchors.verticalCenterOffset: thumbKeyboard ? UI.keyHeight / -2
-                                                    : UI.singleGlyphOffset
-        anchors.top: (useHorizontalLayout || thumbKeyboard) ? undefined : key.top
-        anchors.topMargin: UI.dualAltTop
-        height: (useHorizontalLayout || thumbKeyboard) ? undefined : UI.dualBoxHeight
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: __centred ? __centreOffset
+                                                : UI.dualAltTop - (key.height - UI.dualBoxHeight) / 2
         verticalAlignment: Text.AlignVCenter
 
         font.family: UI.fontFamily
         font.pixelSize: thumbKeyboard ? FontUtils.sizeToPixels(UI.thumbAnnotationFontSize)
-                                      : UI.dualGlyphFontPx(text, __active)
+                                      : UI.dualGlyphFontPx(text, __active, __sideBySide, key.height)
         font.bold: false
         readonly property bool __active: UI.currentShiftState !== "NORMAL"
         color: __active ? UI.fontColor : UI.annotationFontColor
@@ -200,6 +216,7 @@ Item {
         color: UI.fontColor
         smooth: true
         visible: showAnnotation2 && activeExtendedModel !== undefined
+                 && (UI.formFactor !== "tablet" || UI.extendedKeysShown)
     }
 
     PressArea {

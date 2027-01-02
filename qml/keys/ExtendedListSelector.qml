@@ -26,11 +26,25 @@ Item {
     enabled: false
     visible: enabled
 
-    y: anchorPoint.y - (popoverBackground.height - 8)
+    /* The reference's popup (setExtendedKeys() and the paint code after it),
+       in its own pixels times __s: 80x60 cells, 11 to their left, 10 to their
+       right and 10 above, a frame 90 high for one line and 60 more for each
+       further one, overlapping the key by 10, and its first cell centred on the
+       key unless that takes the frame off the keyboard. The pointer is the one
+       part that always stays on the key's centre. For the tablet, that is: a
+       phone's keyboard is the Pre Keyboard, and the layouts of ours that remain
+       for one keep the popup they had. */
+    readonly property bool __ref: UI.formFactor === "tablet"
+    readonly property real __s: __ref ? Units.gu(1) / 10 : 1
+    readonly property real __pointerX: Math.floor(anchorPoint.x + currentlyAssignedKeyWidth / 2)
+
+    y: __ref ? Math.floor(anchorPoint.y - popoverBackground.height + 10 * __s)
+             : anchorPoint.y - (popoverBackground.height - 8)
     // Kept on screen: a wide popup (the language list) anchored to a key near
     // the edge would otherwise run off it.
     x: Math.max(0, Math.min((keyPad ? keyPad.width : width) - popoverBackground.width,
-                            isOnLeftSideOfScreen ? (anchorPoint.x) : (anchorPoint.x+currentlyAssignedKeyWidth-popoverBackground.width)))
+                            __ref ? Math.floor(__pointerX - (40 + 11) * __s)
+                                  : isOnLeftSideOfScreen ? (anchorPoint.x) : (anchorPoint.x+currentlyAssignedKeyWidth-popoverBackground.width)))
 
     width: popoverBackground.width
     height: popoverBackground.height
@@ -38,8 +52,8 @@ Item {
     property variant extendedListModel
     property Item currentlyAssignedKey
 
-    property int keyHeight: Units.gu(6.3) 
-    property int keyWidth: Units.gu(8.0) 
+    property int keyHeight: __ref ? Math.round(60 * __s) : Units.gu(6.3)
+    property int keyWidth: __ref ? Math.round(80 * __s) : Units.gu(8.0)
 
     property Item keyPad
 
@@ -57,7 +71,7 @@ Item {
        borders. Two lines were the most there ever were, so a long list - the
        languages, seventeen of them - ran off the side of the screen; it now
        takes as many lines as it needs. */
-    readonly property int maxKeysPerLine: Math.max(1, Math.floor(((keyPad ? keyPad.width : 0) - 2 * 21) / keyWidth))
+    readonly property int maxKeysPerLine: Math.max(1, Math.floor(((keyPad ? keyPad.width : 0) - (__ref ? 21 * __s : 2 * 21)) / keyWidth))
     property int keysPerLine: Math.max(1, Math.min(maxKeysPerLine,
                                                    keyRepeater.count > maxKeysOnOneLine ? Math.ceil(keyRepeater.count / 2)
                                                                                         : keyRepeater.count))
@@ -109,42 +123,55 @@ Item {
     Item {
         id: popoverBackground
 
-        width: Math.max(popover.keyWidth * popover.keysPerLine, rowOfKeys.width + 10*2)
-        height: ((Units.gu(3.0) + numberOfLines * popover.keyHeight))
+        width: __ref ? popover.keyWidth * popover.keysPerLine + Math.round(21 * __s)
+                     : Math.max(popover.keyWidth * popover.keysPerLine, rowOfKeys.width + 10*2)
+        height: (__ref ? Math.round(30 * __s) : Units.gu(3.0)) + numberOfLines * popover.keyHeight
 
-        Row {
-            x: 0; y: 0; height: parent.height
+        /* The art in its own pixels, scaled as a whole, so its borders and the
+           pointer grow with everything else. */
+        Item {
+            id: art
+            width: parent.width / __s
+            height: parent.height / __s
+            scale: __s
+            transformOrigin: Item.TopLeft
+
+            // where the 33 wide pointer slice starts: its middle on the key's
+            readonly property real pointerLeft: !__ref ? (popover.isOnLeftSideOfScreen ? 21 + 8 : width - 21 - 8 - 33)
+                                                : Math.max(21, Math.min(width - 21 - 33,
+                                                  Math.round((popover.__pointerX - popover.x) / __s - 16.5)))
+
             BorderImage {
                 source: UI.imagePopupBgLeft
                 border {left: 21; top: 21; bottom: 36;}
                 height: parent.height
-                verticalTileMode: BorderImage.Stretch
                 width: 21
             }
             BorderImage {
                 source: UI.imagePopupBgBetween
-                height: parent.height
                 border {top: 21; bottom: 36;}
-                verticalTileMode: BorderImage.Stretch
-                width: popover.isOnLeftSideOfScreen ? 8 : (popoverBackground.width - 21 - 33 - 8 - 21)
+                x: 21
+                height: parent.height
+                width: art.pointerLeft - 21
             }
             BorderImage {
                 source: UI.imagePopupBgCaret
                 border {top: 21; bottom: 36;}
-                verticalTileMode: BorderImage.Stretch
+                x: art.pointerLeft
                 height: parent.height
                 width: 33
             }
             BorderImage {
                 source: UI.imagePopupBgBetween
                 border {top: 21; bottom: 36;}
-                verticalTileMode: BorderImage.Stretch
+                x: art.pointerLeft + 33
                 height: parent.height
-                width: popover.isOnLeftSideOfScreen ? (popoverBackground.width - 21 - 33 - 8 - 21) : 8
+                width: art.width - 21 - x
             }
             BorderImage {
-                border {right: 21; top: 21; bottom: 36;}
                 source: UI.imagePopupBgRight
+                border {right: 21; top: 21; bottom: 36;}
+                x: art.width - 21
                 height: parent.height
                 width: 21
             }
@@ -153,8 +180,8 @@ Item {
 
     Flow {
         id: rowOfKeys
-        anchors.centerIn: popoverBackground
-        anchors.verticalCenterOffset: -5
+        x: __ref ? Math.round(11 * __s) : (popoverBackground.width - width) / 2
+        y: __ref ? Math.round(10 * __s) : (popoverBackground.height - height) / 2 - 5
         width: popover.keysPerLine * popover.keyWidth
 
         Repeater {
@@ -180,10 +207,16 @@ Item {
 
                 Text {
                     id: textCell
+                    // the reference centres it in the cell less 3 across and 2 down
                     anchors.centerIn: parent
-                    //anchors.verticalCenterOffset: UI.formFactor === "phone" ? Units.gu (-0.15) : 0
-                    anchors.verticalCenterOffset: Units.gu(-0.15)
+                    anchors.horizontalCenterOffset: __ref ? -1.5 * __s : 0
+                    anchors.verticalCenterOffset: __ref ? -1 * __s : Units.gu(-0.15)
                     text: modelData
+                    // a layout's name five letters long ("Thumb") ran over the cell's edges
+                    width: __ref ? popover.keyWidth - 12 * __s : undefined
+                    horizontalAlignment: Text.AlignHCenter
+                    fontSizeMode: __ref ? Text.HorizontalFit : Text.FixedSize
+                    minimumPixelSize: Math.round(10 * __s)
                     font.family: UI.fontFamily
                     font.pixelSize: UI.popupGlyphFontPx(text)
                     font.bold: false //UI.fontBold

@@ -191,13 +191,21 @@ Item {
                         id: keyboardCompColumn
                         width: parent.width
 
+                        /* The tablet reference has no border strips: the panel
+                           is one of four preset heights, the key rows sit on its
+                           bottom edge and what they do not use is left above
+                           them. With the strips our keys sat 5px higher off the
+                           bottom of the screen than webOS's, at every size. */
                         Image {
                             source: "images/"+UI.imageDir+"/border_top.png"
                             width: parent.width
+                            visible: UI.formFactor !== "tablet"
                         }
                         Item {
                             width: parent.width
-                            height: Units.gu( UI.top_margin )
+                            height: UI.formFactor === "tablet"
+                                    ? UI.tabletTopMarginPx
+                                    : Units.gu( UI.top_margin )
                         }
                         KeyboardContainer {
                             id: keypad
@@ -231,6 +239,7 @@ Item {
                         Image {
                             source: "images/"+UI.imageDir+"/border_bottom.png"
                             width: parent.width
+                            visible: UI.formFactor !== "tablet"
                         }
                     }
                 } // keyboardComp
@@ -311,6 +320,11 @@ Item {
         ]
         transitions: Transition {
             PropertyAnimation { target: canvas; properties: "y"; easing.type: Easing.InOutQuad }
+        }
+
+        Connections {
+            target: UI
+            function onShowEmojiPanel() { wordRibbon.openEmoji(); }
         }
 
         Connections {

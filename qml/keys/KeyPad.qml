@@ -121,8 +121,41 @@ Item {
         }
     }
 
+    ExtendedListSelector {
+        id: languageKeyMenu
+        z: 2;
+        keyPad: keyPadRoot
+
+        onItemSelected: {
+            if (maliit_input_method.enabledLanguages.indexOf(modelData) >= 0)
+                maliit_input_method.activeLanguage = modelData;
+            else
+                maliit_input_method.keyboardLayout = modelData;
+            UI.hideCurrentPopover();
+        }
+    }
+
     Connections {
         target: UI
+        function onShowLanguageKeyMenu(keyItem) {
+            UI.hideCurrentPopover();
+
+            // As keyboardCombosChanged() builds it: the layouts, when there is
+            // more than one, then the way to another language, when there is one.
+            var choices = [];
+            if (alternativeLayouts.length > 0)
+                choices = [ "LuneOS" ].concat(alternativeLayouts);
+            var languages = maliit_input_method.enabledLanguages;
+            for (var i = 0; i < languages.length; ++i)
+                if (languages[i] !== maliit_input_method.activeLanguage)
+                    choices.push(languages[i]);
+            if (choices.length > 0) {
+                languageKeyMenu.extendedListModel = choices;
+                languageKeyMenu.currentlyAssignedKey = keyItem;
+                languageKeyMenu.enabled = true;
+                currentVisibleExtendedList = languageKeyMenu;
+            }
+        }
         function onShowExtendedKeys(keysExtendedModel, keyItem) {
             UI.hideCurrentPopover();
 
