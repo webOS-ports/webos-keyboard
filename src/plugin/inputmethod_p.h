@@ -601,7 +601,15 @@ public:
 
         m_geometry->setShown(false);
 
+        // A word still being typed is kept. The panel can go while the field has
+        // its input - the shell's back gesture takes away the keys alone - and
+        // clearing the preedit deleted that word from the application. A field
+        // that has been left has dropped its preedit by now, see
+        // handleFocusChange(), and gets nothing.
+        editor.commit();
         editor.clearPreedit();
+        // What the keypad was cycling was part of that word.
+        resetT9();
         // A key held as the panel goes is never released: the touch is
         // cancelled, not lifted. Its repeat would otherwise go on deleting
         // from whatever field comes next, with nothing on screen to stop it.
