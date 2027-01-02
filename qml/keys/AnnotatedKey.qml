@@ -56,6 +56,9 @@ Item {
        keyboard too short to stack them. */
     readonly property bool __sideBySide: useHorizontalLayout || (UI.dualForcedHorizontal && !thumbKeyboard)
     readonly property bool __forced: !useHorizontalLayout
+    // Both glyphs centred in the key's height, rather than one above the other
+    readonly property bool __centred: __sideBySide || thumbKeyboard
+    readonly property real __centreOffset: thumbKeyboard ? UI.keyHeight / -2 : UI.dualHorizontalOffset
 
     property string imgNormal: UI.imageGreyKey
     property string imgPressed: UI.imageGreyKeyPressed
@@ -144,13 +147,11 @@ Item {
         anchors.horizontalCenterOffset: thumbKeyboard ? UI.keyWidth / 14
                                        : __sideBySide ? UI.dualPrimaryOffset(key.width, __forced) : 0
 
-        anchors.verticalCenter: (__sideBySide || thumbKeyboard) ? parent.verticalCenter
-                                                                       : undefined
-        anchors.verticalCenterOffset: thumbKeyboard ? UI.keyHeight / -2
-                                                    : UI.dualHorizontalOffset
-        anchors.bottom: (__sideBySide || thumbKeyboard) ? undefined : key.bottom
-        anchors.bottomMargin: UI.dualPrimaryBottom
-        height: (__sideBySide || thumbKeyboard) ? undefined : UI.dualBoxHeight
+        /* The same anchor for every layout: the keyboard size turns __sideBySide on
+           and off, and changing anchors then leaves a wrong height behind. */
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: __centred ? __centreOffset
+                                                : (key.height - UI.dualBoxHeight) / 2 - UI.dualPrimaryBottom
         verticalAlignment: Text.AlignVCenter
 
         font.family: UI.fontFamily
@@ -175,13 +176,9 @@ Item {
         anchors.horizontalCenterOffset: thumbKeyboard ? UI.keyWidth / -14
                                        : __sideBySide ? UI.dualAltOffset(key.width, __forced) : 0
 
-        anchors.verticalCenter: (__sideBySide || thumbKeyboard) ? parent.verticalCenter
-                                                                       : undefined
-        anchors.verticalCenterOffset: thumbKeyboard ? UI.keyHeight / -2
-                                                    : UI.dualHorizontalOffset
-        anchors.top: (__sideBySide || thumbKeyboard) ? undefined : key.top
-        anchors.topMargin: UI.dualAltTop
-        height: (__sideBySide || thumbKeyboard) ? undefined : UI.dualBoxHeight
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: __centred ? __centreOffset
+                                                : UI.dualAltTop - (key.height - UI.dualBoxHeight) / 2
         verticalAlignment: Text.AlignVCenter
 
         font.family: UI.fontFamily
