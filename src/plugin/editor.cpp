@@ -89,6 +89,7 @@ void Editor::sendCommitString(const QString &commit)
         return;
     }
 
+    Q_EMIT textSent(int(commit.length()));
     m_host->sendCommitString(commit);
 }
 
@@ -99,6 +100,11 @@ void Editor::sendKeyEvent(const QKeyEvent &ev)
                      << "Host not set, ignoring.";
         return;
     }
+
+    if (ev.type() == QEvent::KeyPress && ev.key() == Qt::Key_Backspace)
+        Q_EMIT textSent(-1);
+    else if (ev.type() == QEvent::KeyPress && ev.key() == Qt::Key_Return)
+        Q_EMIT textSent(1); // a line break, where the field takes one
 
     m_host->sendKeyEvent(ev);
 }
@@ -113,6 +119,7 @@ void Editor::deleteBeforeCursor(int n)
         return;
     }
 
+    Q_EMIT textSent(-n);
     m_host->sendCommitString(QString(), -n, n);
 }
 

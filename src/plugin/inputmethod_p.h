@@ -4,6 +4,7 @@
 #include "editor.h"
 #include "hardwarekeyboard.h"
 #include "keypairing.h"
+#include "preeditspan.h"
 #include "periodhold.h"
 #include "keyboardgeometry.h"
 #include "keyboardsettings.h"
@@ -25,6 +26,7 @@
 #include <maliit/plugins/abstractinputmethodhost.h>
 #include <maliit/plugins/abstractpluginsetting.h>
 
+#include <QElapsedTimer>
 #include <QtQuick>
 #include <QStringList>
 #include <QDir>
@@ -119,12 +121,10 @@ public:
 
     WordRibbon* wordRibbon;
 
-    //! Where the application's cursor sat when the preedit we are holding
-    //! started, or -1 when we are not tracking one. See InputMethod::update().
-    int preeditCursorAnchor;
-    //! Characters the keypad committed in front of the preedit that the
-    //! application has not yet shown it took; see preeditCommitted().
-    int preeditCommittedLength;
+    //! Where the application's cursor may be without having left the preedit
+    //! we are holding. See InputMethod::update().
+    PreeditSpan preeditSpan;
+    QElapsedTimer clock;
     //! The last word the space key autocorrected: what was typed, what replaced it,
     //! and the end of the text before it. A tap on that word offers the typed one
     //! back, as legacy's spelling widget did for a word it had replaced.
@@ -195,8 +195,6 @@ public:
         , m_settings()
         , hardwareKeyboard()
         , wordRibbon(new WordRibbon)
-        , preeditCursorAnchor(-1)
-        , preeditCommittedLength(0)
         , t9()
         , t9Commits(false)
         , t9Timer(nullptr)
@@ -207,6 +205,7 @@ public:
         , t9Shift(T9Shift::Off)
         , hiddenText(false)
     {
+        clock.start();
         applicationApiWrapper->setGeometryItem(m_geometry);
 
         view = createWindow(host);
@@ -410,6 +409,7 @@ public:
         };
         b.nextWords = [this](const QString &left) { return editor.wordEngine()->nextWords(left, 3); };
         b.replace = [this](int before, int after, const QString &text) {
+            preeditSpan.sent(int(text.length()) - before, clock.elapsed());
             host->sendCommitString(text, -before, before + after);
         };
         b.position = [this] {
@@ -620,34 +620,13 @@ public:
     void dropPreedit()
     {
         editor.resetPreedit();
-        preeditCursorAnchor = -1;
-        preeditCommittedLength = 0;
+        preeditSpan.clear();
         // The character T9 was cycling lived in that preedit. Forget it too,
         // or the next tap of the same key would resume the cycle and put the
         // *next* letter wherever the cursor has since gone. Deliberately does
         // not commit: every caller is a point where the text we were holding
         // is being abandoned, not accepted.
         resetT9();
-    }
-
-    //! The preedit, or length characters of it, went into the text, and what
-    //! is typed next starts that much further on. A preedit begun in the same
-    //! keypress - the comma after a word T9 put in - would otherwise be
-    //! measured against where the committed word began, and the application
-    //! putting the cursor after the word would read as the cursor leaving the
-    //! preedit, which update() drops. Until the application shows the cursor
-    //! past the committed text, a position from before the commit is still
-    //! ours: the mindphone's memo field answers late, with the cursor where
-    //! the word began. length < 0: not known (a commit that adds the
-    //! language's appendix), so the next update() anchors afresh.
-    void preeditCommitted(int length)
-    {
-        if (length < 0) {
-            preeditCursorAnchor = -1;
-            preeditCommittedLength = 0;
-        } else if (preeditCursorAnchor >= 0) {
-            preeditCommittedLength += length;
-        }
     }
 
     //! Abandons any half-cycled T9 character. Touches no editor state, so it
