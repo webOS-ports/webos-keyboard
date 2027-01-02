@@ -35,24 +35,33 @@ Item {
 
     property Item highlightedKey;
 
+    /* drawKeyCap: the ball at the size of its file, centred in the key less the
+       4px it takes off the bottom; each arrow a third of its own height away from
+       that centre. All of it at the artwork's scale. */
+    readonly property real __s: UI.artScale
+    readonly property real __arrowGap: 7 * __s   // m_trackballArrows.height() / 3
+
     Item {
         id: origin
         anchors.centerIn: parent
-        width: slider.width
-        height: slider.height
+        anchors.verticalCenterOffset: -2 * __s
+        width: 0
+        height: 0
     }
 
     Image {
-        anchors.centerIn: sliderMouseArea.pressed? undefined : parent
+        anchors.centerIn: sliderMouseArea.pressed? undefined : origin
         id: slider
         source: "../images/"+UI.formFactor+"/track-center.png"
-        width: sourceSize.width * 0.8
-        height: sourceSize.height * 0.8
+        width: sourceSize.width * __s
+        height: sourceSize.height * __s
     }
 
     Image{
         id: leftArrow
-        anchors.rightMargin: Units.gu(-0.5)
+        width: sourceSize.width * __s
+        height: sourceSize.height * __s
+        anchors.rightMargin: __arrowGap
         anchors.right: origin.left
         anchors.verticalCenter: origin.verticalCenter
         source: "../images/"+UI.formFactor+"/track-arrow-left.png"
@@ -61,7 +70,9 @@ Item {
 
     Image{
         id: rightArrow
-        anchors.leftMargin: Units.gu(-0.5)
+        width: sourceSize.width * __s
+        height: sourceSize.height * __s
+        anchors.leftMargin: __arrowGap
         anchors.left: origin.right
         anchors.verticalCenter: origin.verticalCenter
         source: "../images/"+UI.formFactor+"/track-arrow-right.png"
@@ -70,7 +81,9 @@ Item {
 
     Image{
         id: upArrow
-        anchors.bottomMargin: Units.gu(-0.5)
+        width: sourceSize.width * __s
+        height: sourceSize.height * __s
+        anchors.bottomMargin: __arrowGap
         anchors.bottom: origin.top
         anchors.horizontalCenter: origin.horizontalCenter
         source: "../images/"+UI.formFactor+"/track-arrow-up.png"
@@ -79,7 +92,9 @@ Item {
 
     Image{
         id: downArrow
-        anchors.topMargin: Units.gu(-0.5)
+        width: sourceSize.width * __s
+        height: sourceSize.height * __s
+        anchors.topMargin: __arrowGap
         anchors.top: origin.bottom
         anchors.horizontalCenter: origin.horizontalCenter
         source: "../images/"+UI.formFactor+"/track-arrow-down.png"

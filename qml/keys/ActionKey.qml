@@ -43,6 +43,15 @@ CharKey {
 
     property string __icon: iconNormal
 
+    /*! drawKeyCap draws a function key's symbol at the size of its file and only
+        ever shrinks it, to fit the key less a 2px margin and the 4px it takes off
+        the bottom. So a symbol does not grow with the keyboard size, and backspace,
+        shift and hide keep the proportions of their artwork - 50x38, 50x50 and
+        50x44 - rather than sharing one height. Our own language symbol has no
+        reference size, and the Pre layouts bring artwork drawn for their keys:
+        those keep a size that follows the key. */
+    property bool iconNativeSize: UI.formFactor === "tablet" && !UI.preStyle
+
     // can be overwritten by keys
     property color colorNormal: "transparent"
     property color colorShifted: "transparent"
@@ -60,23 +69,33 @@ CharKey {
         id: iconImage
         source: Qt.resolvedUrl("../images/" + UI.imageDir + "/" + __icon + ".png")
         anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: iconNativeSize ? -2 * UI.iconScale : 0
         anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: actionKeyRoot.artCenterOffset
         visible: (label == "")
-        height: UI.formFactor === "tablet" ? parent.height * 0.7 : actionKeyRoot.height > actionKeyRoot.width ? parent.height * 0.5 : parent.width * 0.5
+
+        readonly property real __fit: (implicitWidth > 0 && implicitHeight > 0)
+            ? Math.min(1, (actionKeyRoot.width - 4 * UI.iconScale) / (implicitWidth * UI.iconScale),
+                          (actionKeyRoot.height - 8 * UI.iconScale) / (implicitHeight * UI.iconScale))
+            : 1
+        width: iconNativeSize ? Math.max(0, implicitWidth * UI.iconScale * __fit) : implicitWidth
+        height: iconNativeSize ? Math.max(0, implicitHeight * UI.iconScale * __fit)
+              : UI.formFactor === "tablet" ? parent.height * 0.7 : actionKeyRoot.height > actionKeyRoot.width ? parent.height * 0.5 : parent.width * 0.5
         smooth: true
         fillMode: Image.PreserveAspectFit
-        // Without a width the picture is never drawn wider than its file, and
-        // is too small on a screen with more pixels than the TouchPad's.
-        width: parent.width
     }
 
     Text {
         id: keyLabel
         text: (UI.currentShiftState === "NORMAL") ? label : shifted;
         anchors.verticalCenter: (alignTextRight && !thumbKeyboard) ? undefined : parent.verticalCenter
-        anchors.verticalCenterOffset: thumbKeyboard ? (action === "keyLeft" || action === "keyRight" ) ? Units.gu(-0.4) : Units.gu(-0.25) : Units.gu(0);
+        /* Centred in the key less the 4px drawKeyCap takes off its bottom. */
+        anchors.verticalCenterOffset: thumbKeyboard ? (action === "keyLeft" || action === "keyRight" ) ? Units.gu(-0.4) : Units.gu(-0.25)
+                                                    : UI.formFactor === "tablet" ? Units.gu(-0.2) : Units.gu(0);
         anchors.bottom: (alignTextRight && !thumbKeyboard) ? parent.bottom : undefined
-        anchors.bottomMargin: (alignTextRight && !thumbKeyboard) ? actionKeyRoot.height * 0.2 : undefined
+        anchors.bottomMargin: (alignTextRight && !thumbKeyboard)
+                              ? actionKeyRoot.height * 0.2 + (UI.formFactor === "tablet" ? Units.gu(0.45) - UI.keyArtTrim * UI.artScale : 0)
+                              : undefined
         anchors.right: alignTextRight ? parent.right : undefined
         /* The reference shrinks the Return key's box to 85% of the width and 80% of
            the height and aligns the label bottom-right inside it. */
@@ -84,9 +103,13 @@ CharKey {
                                                              : actionKeyRoot.width * 0.15)
                                             : undefined
         anchors.horizontalCenter: !alignTextRight ? parent.horizontalCenter : undefined
+        anchors.horizontalCenterOffset: actionKeyRoot.artCenterOffset
         font.family: UI.fontFamily
+        /* The Return key's label is drawn two pixels smaller than the other
+           function keys' ("qMin<int>(height, fontSize - 2)"). */
         font.pixelSize: thumbKeyboard ? FontUtils.sizeToPixels(fontSize)
-                                      : UI.labelFontPx;
+                                      : (alignTextRight && UI.formFactor === "tablet")
+                                        ? UI.labelFontPx - Units.gu(0.2) : UI.labelFontPx;
         font.bold: UI.fontBoldAction
         style: UI.glyphStyle(UI.greyColor, UI.actionStyleColor)
         styleColor: UI.actionStyleColor

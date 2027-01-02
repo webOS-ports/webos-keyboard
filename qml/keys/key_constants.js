@@ -243,7 +243,18 @@ var imageShiftLockKeyPressed    = { "tablet" : "../images/tablet/key_bg_shift_ac
                                     "phone"  : "../images/phone/key_bg_shift_active.png",
                                         "pre"    : "../images/phone-pre/key_bg_shift_active.png"  };
 
-var top_margin = 0.5;  // gu - golden keyboardTopPading is 4/5/5/6px for XS/S/M/L
+var top_margin = 0.5;  // gu - phone
+
+/* Tablet. setKeyboardHeight() gives the whole panel one of four preset heights -
+   243, (340 + 243) / 2, 340 and 393px - and what the key rows do not use is left
+   above them as m_keyboardTopPading. 34gu is the 340px of keyboard-bg.png. */
+var tabletPanelHeight = 34;  // gu, at size M; the other sizes scale by keyHeightRatio
+
+/* The reference shaves the transparent edge off the key artwork as the keyboard
+   gets shorter (NineTileCorner::m_trimH/V, (335 - keymapHeight) / 40), which is
+   what keeps the gaps between keys from eating the smaller keys. In pixels of the
+   artwork, per keyboard size. */
+var tabletKeyArtTrim = [ 2, 1, 0, 0 ];
 var bottom_margin = 0; // gu
 
 var wordribbonHeight = 3.5; //gu - the reference candidate bar is a fixed 55px
